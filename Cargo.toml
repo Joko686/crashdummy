@@ -1,0 +1,38 @@
+[package]
+name = "crashdummy"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "A crash test for any command-line program: run it under bad conditions, get a star rating"
+license = "MIT"
+repository = "https://github.com/Joko686/crashdummy"
+readme = "README.md"
+keywords = ["cli", "testing", "robustness", "chaos", "ci"]
+categories = ["command-line-utilities", "development-tools::testing"]
+include = ["src/**", "README.md", "LICENSE", "CHANGELOG.md"]
+
+[workspace]
+members = ["crates/fixtures"]
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Console",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

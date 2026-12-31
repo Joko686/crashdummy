@@ -1,0 +1,11 @@
+//! crashdummy runs a command under bad conditions and rates how well it copes.
+//!
+//! The flow: [`engine::run`] copies the working directory ([`sandbox`]), measures normal
+//! runs ([`baseline`]), hands a [`context::Context`] to each [`scenario::Scenario`] and
+//! collects everything in a [`model::Report`], which [`ui`] renders.
+
+pub mod error;
+pub mod glob;
+pub mod quote;
+
+pub use error::{Error, Result};
