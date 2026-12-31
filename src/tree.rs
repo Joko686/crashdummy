@@ -4,14 +4,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::hash::Hasher;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::error::{Error, Result};
 use crate::glob;
 use crate::sandbox::Sandbox;
-
-/// Files up to this size have sandbox paths in their content normalised.
-const NORMALISE_LIMIT: u64 = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Entry {
@@ -20,7 +17,8 @@ pub enum Entry {
         len: u64,
         hash: u64,
     },
-    Link(PathBuf),
+    /// The target, with the path of the sandbox replaced.
+    Link(String),
     /// Exists but cannot be read.
     Unreadable,
 }
@@ -74,7 +72,10 @@ impl Tree {
                     Err(_) => Entry::Unreadable,
                 }
             } else if kind.is_symlink() {
-                fs::read_link(&path).map_or(Entry::Unreadable, Entry::Link)
+                fs::read_link(&path).map_or(Entry::Unreadable, |target| {
+                    let target = norm.apply(target.to_string_lossy().as_bytes());
+                    Entry::Link(String::from_utf8_lossy(&target).into_owned())
+                })
             } else if kind.is_file() {
                 fingerprint(&path, norm).unwrap_or(Entry::Unreadable)
             } else {
@@ -183,68 +184,122 @@ impl Diff {
 #[derive(Debug, Clone)]
 pub struct Normaliser {
     needles: Vec<Vec<u8>>,
+    /// Can a needle begin with this byte?
+    first: [bool; 256],
 }
 
 impl Normaliser {
     pub fn new(sandbox: &Sandbox) -> Self {
-        let mut needles = Vec::new();
+        let mut spellings = Vec::new();
         for path in [&sandbox.work, &sandbox.outer] {
             let native = path.to_string_lossy().into_owned();
             if cfg!(windows) {
                 let forward = native.replace('\\', "/");
-                needles.push(native.replace('\\', r"\\"));
+                spellings.push(native.replace('\\', r"\\"));
                 if let Some((drive, rest)) = forward.split_once(':') {
                     // The spelling used by Git Bash and other MSYS programs.
-                    needles.push(format!("/{}{rest}", drive.to_lowercase()));
+                    spellings.push(format!("/{}{rest}", drive.to_lowercase()));
                 }
-                needles.push(forward);
+                spellings.push(forward);
             }
-            needles.push(native);
+            spellings.push(native);
         }
-        let mut needles: Vec<Vec<u8>> = needles.into_iter().map(String::into_bytes).collect();
-        needles.sort_by_key(|n| std::cmp::Reverse(n.len()));
+        // As in `file:` addresses and JSON files.
+        let encoded: Vec<String> = spellings
+            .iter()
+            .flat_map(|text| [percent(text, ""), percent(text, "!'()*"), unicode_escapes(text)])
+            .collect();
+        spellings.extend(encoded);
+        let mut needles: Vec<Vec<u8>> = spellings.into_iter().map(String::into_bytes).collect();
+        // The longest match wins; sorting by content as well brings equal ones together.
+        needles.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
         needles.dedup();
-        Normaliser { needles }
+        let mut first = [false; 256];
+        for needle in &needles {
+            first[usize::from(needle[0])] = true;
+        }
+        Normaliser { needles, first }
     }
 
     pub fn apply(&self, content: &[u8]) -> Vec<u8> {
         let mut out = Vec::with_capacity(content.len());
+        self.append(content, content.len(), &mut out);
+        out
+    }
+
+    /// Handles everything that begins before `end` and returns where it stopped, which is
+    /// behind `end` if a path reached over it.
+    fn append(&self, content: &[u8], end: usize, out: &mut Vec<u8>) -> usize {
         let mut at = 0;
-        'scan: while at < content.len() {
-            // All needles start with a drive letter or a slash, so this check is rare.
-            for needle in &self.needles {
-                if content[at..].starts_with(needle) {
+        while at < end {
+            let found = if self.first[usize::from(content[at])] {
+                self.needles.iter().find(|needle| content[at..].starts_with(needle))
+            } else {
+                None
+            };
+            match found {
+                Some(needle) => {
                     out.extend_from_slice(b"<sandbox>");
                     at += needle.len();
-                    continue 'scan;
+                }
+                None => {
+                    out.push(content[at]);
+                    at += 1;
                 }
             }
-            out.push(content[at]);
-            at += 1;
         }
-        out
+        at
     }
 }
 
-fn fingerprint(path: &Path, norm: &Normaliser) -> std::io::Result<Entry> {
-    let mut file = File::open(path)?;
-    let len = file.metadata()?.len();
-    let mut hasher = std::hash::DefaultHasher::new();
-    if len <= NORMALISE_LIMIT {
-        let mut content = Vec::new();
-        file.read_to_end(&mut content)?;
-        let content = norm.apply(&content);
-        hasher.write(&content);
-        return Ok(Entry::File { len: content.len() as u64, hash: hasher.finish() });
-    }
-    let mut buffer = vec![0; 1 << 20];
-    loop {
-        match file.read(&mut buffer)? {
-            0 => break,
-            n => hasher.write(&buffer[..n]),
+/// `C:/a b` as `C:/a%20b`. Programs disagree about some characters, which stay if they
+/// are in `keep`.
+fn percent(text: &str, keep: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        let c = char::from(byte);
+        if c.is_ascii_alphanumeric() || "-_.~/:\\".contains(c) || (c.is_ascii() && keep.contains(c)) {
+            out.push(c);
+        } else {
+            out += &format!("%{byte:02X}");
         }
     }
-    Ok(Entry::File { len, hash: hasher.finish() })
+    out
+}
+
+/// `ü` as `\u00fc`.
+fn unicode_escapes(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        if c.is_ascii() {
+            out.push(c);
+        } else {
+            out.extend(c.encode_utf16(&mut [0; 2]).iter().map(|unit| format!("\\u{unit:04x}")));
+        }
+    }
+    out
+}
+
+/// Reads in pieces, since files can be large.
+fn fingerprint(path: &Path, norm: &Normaliser) -> std::io::Result<Entry> {
+    let mut file = File::open(path)?;
+    let mut hasher = std::hash::DefaultHasher::new();
+    let mut len = 0;
+    let longest = norm.needles.first().map_or(0, Vec::len);
+    let (mut content, mut out) = (Vec::new(), Vec::new());
+    loop {
+        let read = Read::by_ref(&mut file).take(1 << 20).read_to_end(&mut content)?;
+        // A path may be cut in two here, so its possible beginning waits for the rest.
+        let end = if read == 0 { content.len() } else { content.len().saturating_sub(longest) };
+        let done = norm.append(&content, end, &mut out);
+        content.drain(..done);
+        hasher.write(&out);
+        len += out.len() as u64;
+        out.clear();
+        if read == 0 {
+            return Ok(Entry::File { len, hash: hasher.finish() });
+        }
+    }
 }
 
 /// Is the file at `part` a strict beginning of the file at `whole`?
@@ -258,6 +313,7 @@ fn is_prefix(part: &Path, part_norm: &Normaliser, whole: &Path, whole_norm: &Nor
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     #[test]
     fn differences_are_told_worst_first() {
@@ -299,5 +355,34 @@ mod tests {
             assert!(text.starts_with("in <sandbox>") && text.ends_with("a!"), "{spelling}: {text}");
         }
         assert_eq!(normaliser.apply(b"/unrelated C:\\x"), b"/unrelated C:\\x");
+    }
+
+    #[test]
+    fn encoded_paths_are_normalised_too() {
+        let outer = PathBuf::from(if cfg!(windows) { r"C:\t\t0001" } else { "/t/t0001" });
+        let work = outer.join("w").join("my (1)").join("ü");
+        let sandbox = Sandbox { work, tmp: outer.join("tmp"), outer };
+        let normaliser = Normaliser::new(&sandbox);
+        let start = if cfg!(windows) { "C:/t/t0001/w" } else { "/t/t0001/w" };
+        for rest in ["/my%20(1)/%C3%BC", "/my%20%281%29/%C3%BC", r"/my (1)/\u00fc"] {
+            let text = normaliser.apply(format!("file:///{start}{rest}/a").as_bytes());
+            assert_eq!(String::from_utf8(text).unwrap(), "file:///<sandbox>/a", "{rest}");
+        }
+    }
+
+    #[test]
+    fn large_files_are_normalised_across_the_pieces() {
+        let base = std::env::temp_dir().join(format!("crashdummy-tree-{}", std::process::id()));
+        let entry = |name: &str| {
+            let outer = base.join(name);
+            let sandbox = Sandbox { work: outer.join("w"), tmp: outer.join("tmp"), outer };
+            fs::create_dir_all(&sandbox.work).unwrap();
+            let line = format!("{}\n", sandbox.work.display());
+            fs::write(sandbox.work.join("big"), line.repeat(40_000)).unwrap();
+            Tree::read(&sandbox, &[]).unwrap()
+        };
+        let (short, long) = (entry("a"), entry("a-much-longer-name"));
+        fs::remove_dir_all(&base).unwrap();
+        assert_eq!(short, long);
     }
 }
