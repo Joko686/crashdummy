@@ -17,8 +17,8 @@ pub fn signature(run: &Finished) -> Option<String> {
         _ => {}
     }
     let stderr = String::from_utf8_lossy(&run.stderr);
-    stderr.lines().find_map(|line| {
-        let line = line.trim_end();
+    let lines: Vec<&str> = stderr.lines().map(str::trim_end).collect();
+    lines.iter().enumerate().find_map(|(index, line)| {
         let start = line.trim_start();
         let trace = (start.starts_with("thread '") && start.contains("panicked at"))
             || line.starts_with("panic: ")
@@ -29,8 +29,24 @@ pub fn signature(run: &Finished) -> Option<String> {
             || line.starts_with("terminate called after throwing")
             || (start.starts_with("throw ") && stderr.contains("\n    at "))
             || line.starts_with("node:events:");
-        trace.then(|| format!("unhandled error: {start}"))
+        let message = || message(start, &lines[index + 1..]).unwrap_or(start);
+        trace.then(|| format!("unhandled error: {}", printable(message(), 120)))
     })
+}
+
+/// The line that says what went wrong. These runtimes print it below the first line.
+fn message<'a>(first: &str, below: &[&'a str]) -> Option<&'a str> {
+    let unindented = |line: &&str| !line.is_empty() && !line.starts_with(char::is_whitespace);
+    let mut below = below.iter().copied();
+    if first.starts_with("thread '") && first.ends_with(':') {
+        below.next().filter(|line| !line.trim().is_empty() && !line.starts_with("note: "))
+    } else if first.starts_with("Traceback") {
+        below.find(unindented)
+    } else if first.starts_with("throw ") {
+        below.find(|line| unindented(line) && line.contains("Error"))
+    } else {
+        None
+    }
 }
 
 fn signal(number: i32) -> Option<String> {
@@ -112,6 +128,25 @@ mod tests {
             "panic: runtime error: index out of range",
         ] {
             assert!(signature(&run(Exit::Code(1), text)).is_some(), "{text}");
+        }
+    }
+
+    #[test]
+    fn names_the_message_and_not_the_heading() {
+        for (text, message) in [
+            ("thread 'main' panicked at src/main.rs:1:1:\nboom\nnote: run with", "boom"),
+            (
+                "thread 'main' panicked at 'boom', src/main.rs:1:1",
+                "thread 'main' panicked at 'boom', src/main.rs:1:1",
+            ),
+            (
+                "Traceback (most recent call last):\n  File \"a.py\", line 1\n    open(1)\nOSError: no\nbye",
+                "OSError: no",
+            ),
+            ("Traceback (most recent call last):\n  File", "Traceback (most recent call last):"),
+            ("a.js:3\n  throw new Error('x')\n  ^\n\nError: x\n    at Object.<anonymous>", "Error: x"),
+        ] {
+            assert_eq!(signature(&run(Exit::Code(1), text)), Some(format!("unhandled error: {message}")));
         }
     }
 

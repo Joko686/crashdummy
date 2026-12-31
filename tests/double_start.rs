@@ -39,7 +39,7 @@ fn a_silent_refusal_is_a_warning() {
 fn a_crash_of_the_second_instance_is_a_failure() {
     let check = Project::new(&[]).check(ID, "stale_lock", &["panic"]);
     assert_eq!(check["verdict"], "fail", "{check:#}");
-    assert!(check["findings"][0]["summary"].as_str().unwrap().contains("panicked"), "{check:#}");
+    assert!(check["findings"][0]["summary"].as_str().unwrap().contains("unhandled error"), "{check:#}");
 }
 
 #[test]
