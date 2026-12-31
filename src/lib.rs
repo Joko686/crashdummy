@@ -4,16 +4,21 @@
 //! runs ([`baseline`]), hands a [`context::Context`] to each [`scenario::Scenario`] and
 //! collects everything in a [`model::Report`], which [`ui`] renders.
 
+pub mod baseline;
+pub mod context;
 pub mod crash;
+pub mod engine;
 pub mod error;
 pub mod glob;
 pub mod interrupt;
 pub mod model;
+pub mod options;
 pub mod quote;
 pub mod rating;
 pub mod resolve;
 pub mod runner;
 pub mod sandbox;
+pub mod scenario;
 pub mod tree;
 
 pub use error::{Error, Result};
