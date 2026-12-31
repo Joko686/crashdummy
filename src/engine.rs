@@ -12,6 +12,7 @@ use crate::rating;
 use crate::resolve::resolve_program;
 use crate::sandbox::{Workspace, canonical};
 use crate::scenario::{Info, Outcome, Scenario};
+use crate::shorten::Paths;
 
 /// Gets told about progress while the test runs. All methods default to nothing.
 pub trait Observer {
@@ -66,7 +67,8 @@ pub fn run(options: &Options, scenarios: &[&dyn Scenario], observer: &dyn Observ
     let mut notes = space.notes.clone();
     let measured = baseline::measure(&lab)?;
     observer.baseline_done(&measured.report);
-    notes.extend(measured.notes);
+    let paths = Paths::new(space.root());
+    notes.extend(measured.notes.iter().map(|note| paths.shorten(note)));
 
     let mut checks = Vec::new();
     let mut rating = None;
@@ -109,11 +111,19 @@ fn check(scenario: &dyn Scenario, ctx: &Context, lab: &Lab) -> Result<CheckRepor
     let info = scenario.info();
     let started = Instant::now();
     let runs = lab.runs();
-    let outcome = match scenario.run(ctx) {
+    let mut outcome = match scenario.run(ctx) {
         Ok(outcome) => outcome,
         Err(Error::Interrupted) => return Err(Error::Interrupted),
         Err(error) => Outcome::skip(format!("could not be tested: {error}")),
     };
+    let paths = Paths::new(lab.space.root());
+    outcome.summary = paths.shorten(&outcome.summary);
+    for finding in &mut outcome.findings {
+        finding.summary = paths.shorten(&finding.summary);
+        for detail in &mut finding.details {
+            *detail = paths.shorten(detail);
+        }
+    }
     Ok(CheckReport {
         id: info.id,
         title: info.title,
