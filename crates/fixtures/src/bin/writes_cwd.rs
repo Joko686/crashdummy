@@ -4,6 +4,8 @@
 fn main() {
     let here = std::env::current_dir().unwrap().display().to_string();
     let text = format!("{here}\n{}\n{}\n", here.replace('\\', "/"), here.replace('\\', "\\\\"));
-    std::fs::write("where.txt", &text).unwrap();
+    let temporary = std::env::temp_dir().join(format!("where-{}.tmp", std::process::id()));
+    std::fs::write(&temporary, &text).unwrap();
+    std::fs::rename(&temporary, "where.txt").unwrap();
     print!("{text}");
 }
