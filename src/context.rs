@@ -191,12 +191,18 @@ impl<'a> Context<'a> {
         Ok(tree.diff(sandbox, &baseline.after, &baseline.reference, &baseline.volatile))
     }
 
+    /// Why this run looks like a crash. If normal runs do too, only the exit code tells.
+    pub fn crash(&self, run: &Finished) -> Option<String> {
+        let normal = self.baseline.crashes && run.exit == Exit::Code(self.baseline.exit_code);
+        if normal { None } else { crash::signature(run) }
+    }
+
     /// Exit code, crash signs, files and `--verify`, all compared with the baseline.
     pub fn judge(&self, sandbox: &Sandbox, run: &Finished) -> Result<Judgement> {
         Ok(Judgement {
             exit_ok: run.exit == Exit::Code(self.baseline.exit_code),
             exit: run.exit,
-            crash: crash::signature(run),
+            crash: self.crash(run),
             // Before `verify`, which may leave files of its own.
             diff: self.diff(sandbox)?,
             verify: self.verify(sandbox)?,

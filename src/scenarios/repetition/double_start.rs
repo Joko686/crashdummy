@@ -139,7 +139,7 @@ fn examine(ctx: &Context, accepted: &Accepted, sandbox: &Sandbox, round: &Round)
         return trouble("hang", format!("one {}", describe_exit(run.exit)), crash::stderr_tail(run, 3));
     }
     for run in runs {
-        if let Some(sign) = crash::signature(run) {
+        if let Some(sign) = ctx.crash(run) {
             return trouble("crash", format!("one {sign}"), crash::stderr_tail(run, 3));
         }
         if matches!(run.exit, Exit::Signal(_)) {

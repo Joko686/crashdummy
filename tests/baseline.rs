@@ -35,6 +35,14 @@ fn an_expected_exit_code_is_fine() {
 }
 
 #[test]
+fn a_crash_that_is_expected_is_not_held_against_the_command() {
+    let options = ["--expect-exit", "101", "--only", "run-twice,double-start,path-spaces,kill-recover"];
+    let (report, code) = Project::new(&[]).report(&options, &fixture("exits_with"), &["panic"]);
+    assert_eq!(code, 0, "{report:#}");
+    assert_eq!(report["rating"]["stars"], 5.0, "{report:#}");
+}
+
+#[test]
 fn a_command_that_depends_on_the_clock_is_not_rated() {
     let (report, code) = Project::new(&[]).report(&[], &fixture("writes_clock"), &[]);
     assert_eq!(code, 3, "{report:#}");

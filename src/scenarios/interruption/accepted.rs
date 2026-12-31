@@ -4,7 +4,6 @@ use std::cell::OnceCell;
 use std::collections::BTreeSet;
 
 use crate::context::{Context, Judgement};
-use crate::crash;
 use crate::error::Result;
 use crate::runner::{Exit, Finished};
 use crate::sandbox::Sandbox;
@@ -50,7 +49,7 @@ fn two_runs(ctx: &Context) -> Result<Option<(Sandbox, Tree)>> {
     let spec = ctx.spec(&sandbox)?;
     for _ in 0..2 {
         let run = ctx.run(&spec)?;
-        if run.exit != Exit::Code(ctx.baseline.exit_code) || crash::signature(&run).is_some() {
+        if run.exit != Exit::Code(ctx.baseline.exit_code) || ctx.crash(&run).is_some() {
             ctx.discard(&sandbox);
             return Ok(None);
         }
