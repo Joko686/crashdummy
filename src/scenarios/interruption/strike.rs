@@ -1,0 +1,261 @@
+//! Kills the command at many moments, each time in a fresh sandbox.
+//!
+//! Evenly spaced moments come first: they are repeatable. They miss writes that are
+//! short compared with the whole run, so further kills react to the files instead: the
+//! sandbox is polled while the command runs, and the kill follows the first change.
+
+use std::fs;
+use std::ops::ControlFlow;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use crate::context::{Context, human};
+use crate::error::Result;
+use crate::runner::Exit;
+use crate::sandbox::Sandbox;
+use crate::tree::{Entry, Tree};
+
+/// Polling every file of a large output would be slower than the writes to catch. The
+/// runner asks once per millisecond; asking more often did not hit more in experiments.
+const WATCHED: usize = 48;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Moment {
+    /// This long after the start.
+    At(Duration),
+    /// When anything appears, disappears or changes, e.g. a lock file.
+    Stir,
+    /// When this many of the files that a normal run writes have changed.
+    Outputs(usize),
+}
+
+/// One kill that hit the running command.
+pub struct Strike {
+    pub sandbox: Sandbox,
+    elapsed: Duration,
+    /// The kill was a reaction to a change of files.
+    reaction: bool,
+}
+
+#[derive(Debug, Default)]
+pub struct Tally {
+    pub landed: usize,
+    /// Kills that came after the first visible change in the directory.
+    pub after_change: usize,
+}
+
+/// Kills the command at every planned moment and lets `look` inspect the result, until
+/// `look` breaks. Runs that ended before their kill are not shown to `look`.
+pub fn each(ctx: &Context, mut look: impl FnMut(&Strike) -> Result<ControlFlow<()>>) -> Result<Tally> {
+    let mut tally = Tally::default();
+    for moment in plan(ctx) {
+        let sandbox = ctx.sandbox()?;
+        let mut spec = ctx.spec(&sandbox)?;
+        let mut watch = Watch::new(ctx, &sandbox);
+        let run = match moment {
+            Moment::At(at) => {
+                spec.kill_after = Some(at);
+                ctx.run(&spec)?
+            }
+            Moment::Stir => ctx.spawn(&spec)?.wait_or_kill_when(|_| watch.stirred())?,
+            Moment::Outputs(count) => ctx.spawn(&spec)?.wait_or_kill_when(|_| watch.outputs() >= count)?,
+        };
+        let mut flow = ControlFlow::Continue(());
+        if run.exit == Exit::Killed {
+            tally.landed += 1;
+            tally.after_change += usize::from(watch.stirred());
+            let reaction = !matches!(moment, Moment::At(_));
+            let strike = Strike { sandbox: sandbox.clone(), elapsed: run.duration, reaction };
+            flow = look(&strike)?;
+        }
+        ctx.discard(&sandbox);
+        if flow.is_break() {
+            break;
+        }
+    }
+    Ok(tally)
+}
+
+/// Why nothing can be said if no kill hit.
+pub fn never_landed(ctx: &Context) -> String {
+    let takes = human(ctx.baseline.duration);
+    match ctx.options().kill_at.iter().min() {
+        Some(first) => format!("the command ended before {}, it takes {takes}", human(*first)),
+        None => format!("the command ended before it could be killed, it takes {takes}"),
+    }
+}
+
+impl Tally {
+    /// `killed 11 times`
+    pub fn text(&self) -> String {
+        format!("killed {}", times(self.landed))
+    }
+
+    /// `(3 times after the first change)`, so that a reader can tell how much was at stake.
+    pub fn stake(&self) -> String {
+        match self.after_change {
+            0 => "(never after the first change)".to_owned(),
+            n if n == self.landed => "(always after the first change)".to_owned(),
+            n => format!("({} after the first change)", times(n)),
+        }
+    }
+
+    /// `11 kills`
+    pub fn kills(&self) -> String {
+        match self.landed {
+            1 => "1 kill".to_owned(),
+            n => format!("{n} kills"),
+        }
+    }
+}
+
+fn times(count: usize) -> String {
+    match count {
+        1 => "once".to_owned(),
+        n => format!("{n} times"),
+    }
+}
+
+impl Strike {
+    /// `killed after 43 ms`
+    pub fn when(&self) -> String {
+        format!("killed after {}", human(self.elapsed))
+    }
+
+    pub fn millis(&self) -> u64 {
+        self.elapsed.as_millis() as u64
+    }
+
+    /// A line for the details if the reproduce command may need several tries.
+    pub fn caution(&self) -> Option<String> {
+        self.reaction.then(|| {
+            "killed right after a file changed; a rerun at a fixed time may miss that moment".to_owned()
+        })
+    }
+}
+
+fn plan(ctx: &Context) -> Vec<Moment> {
+    let options = ctx.options();
+    if !options.kill_at.is_empty() {
+        return options.kill_at.iter().copied().map(Moment::At).collect();
+    }
+    let mut moments = spread(ctx.baseline.duration, options.kills);
+    moments.extend(reactions(watched(ctx).len()));
+    moments
+}
+
+/// The middle of each of `count` equal parts of the run.
+fn spread(duration: Duration, count: u32) -> Vec<Moment> {
+    let moment = |index: u32| duration.mul_f64((f64::from(index) + 0.5) / f64::from(count));
+    // Whole milliseconds can be repeated with `--kill-at`; in a very short run they
+    // would all be the same.
+    let coarse = duration >= Duration::from_millis(2) * count;
+    (0..count).map(moment).map(|at| Moment::At(if coarse { whole_millis(at) } else { at })).collect()
+}
+
+/// The first sign of life, then the first, middle and last output.
+fn reactions(outputs: usize) -> Vec<Moment> {
+    let mut moments = vec![Moment::Stir];
+    match outputs {
+        0 => {}
+        // Reacting is a race, so the only chance gets a second try.
+        1 => moments.extend([Moment::Outputs(1); 2]),
+        2 => moments.extend([Moment::Outputs(1), Moment::Outputs(2)]),
+        n => moments.extend([1, n.div_ceil(2), n].map(Moment::Outputs)),
+    }
+    moments
+}
+
+fn whole_millis(duration: Duration) -> Duration {
+    Duration::from_millis(duration.as_millis() as u64)
+}
+
+/// The files to poll: what a normal run creates, changes or deletes, or an even
+/// selection of it.
+fn watched<'a>(ctx: &'a Context) -> Vec<&'a str> {
+    let baseline = ctx.baseline;
+    let is_dir = |tree: &Tree, path: &str| matches!(tree.entries.get(path), Some(Entry::Dir));
+    let files: Vec<&str> = baseline
+        .writes
+        .iter()
+        .map(String::as_str)
+        .filter(|path| !is_dir(&baseline.after, path) && !is_dir(&baseline.before, path))
+        .collect();
+    let step = files.len().div_ceil(WATCHED).max(1);
+    files.into_iter().step_by(step).collect()
+}
+
+/// Cheap to compare and different after nearly every write.
+type Stamp = Option<(u64, Option<SystemTime>)>;
+
+fn stamp(path: &Path) -> Stamp {
+    fs::symlink_metadata(path).ok().map(|data| (data.len(), data.modified().ok()))
+}
+
+struct Watch {
+    /// Existing directories that get outputs. Their time changes with every new name in
+    /// them, including lock files and temporary files that are gone at the end.
+    dirs: Vec<(PathBuf, Stamp)>,
+    /// Outputs that have not changed yet.
+    pending: Vec<(PathBuf, Stamp)>,
+    changed: usize,
+}
+
+impl Watch {
+    fn new(ctx: &Context, sandbox: &Sandbox) -> Self {
+        let with_stamp = |path: PathBuf| {
+            let stamp = stamp(&path);
+            (path, stamp)
+        };
+        let outputs = watched(ctx);
+        let mut dirs = vec![sandbox.work.clone()];
+        for parent in outputs.iter().filter_map(|path| sandbox.work.join(path).parent().map(Path::to_owned)) {
+            if !dirs.contains(&parent) && parent.is_dir() {
+                dirs.push(parent);
+            }
+        }
+        Watch {
+            dirs: dirs.into_iter().map(with_stamp).collect(),
+            pending: outputs.iter().map(|path| with_stamp(sandbox.work.join(path))).collect(),
+            changed: 0,
+        }
+    }
+
+    /// How many outputs have changed since the start.
+    fn outputs(&mut self) -> usize {
+        let before = self.pending.len();
+        self.pending.retain(|(path, known)| stamp(path) == *known);
+        self.changed += before - self.pending.len();
+        self.changed
+    }
+
+    /// Did anything change at all?
+    fn stirred(&mut self) -> bool {
+        self.dirs.iter().any(|(path, known)| stamp(path) != *known) || self.outputs() > 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn millis(list: &[u64]) -> Vec<Moment> {
+        list.iter().map(|&ms| Moment::At(Duration::from_millis(ms))).collect()
+    }
+
+    #[test]
+    fn moments_are_spread_over_the_run() {
+        assert_eq!(spread(Duration::from_millis(80), 4), millis(&[10, 30, 50, 70]));
+        assert_eq!(spread(Duration::from_millis(99), 1), millis(&[49]));
+        let short = spread(Duration::from_millis(4), 8);
+        assert_eq!(short[0], Moment::At(Duration::from_micros(250)));
+        assert_eq!(short.len(), 8);
+    }
+
+    #[test]
+    fn reactions_cover_first_middle_and_last_output() {
+        assert_eq!(reactions(0), [Moment::Stir]);
+        assert_eq!(reactions(1).len(), 3);
+        assert_eq!(reactions(9)[1..], [1, 5, 9].map(Moment::Outputs));
+    }
+}
