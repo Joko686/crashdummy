@@ -35,6 +35,7 @@ Exit codes:
 Examples:
   crashdummy -- ./build.sh
   crashdummy --exclude target -- cargo metadata --offline
+  crashdummy --badge crash-test.svg --html report.html -- ./build.sh
   crashdummy --verify \"python check.py\" --min-stars 4 -- python convert.py in.csv";
 
 #[derive(Debug, Parser)]
@@ -111,6 +112,18 @@ pub struct Cli {
     /// Print the report as JSON
     #[arg(long)]
     pub json: bool,
+
+    /// Also write the report as a self-contained web page
+    #[arg(long, value_name = "FILE")]
+    pub html: Option<PathBuf>,
+
+    /// Also write the report as an image of the terminal output
+    #[arg(long, value_name = "FILE")]
+    pub svg: Option<PathBuf>,
+
+    /// Also write a badge with the stars, for a README
+    #[arg(long, value_name = "FILE")]
+    pub badge: Option<PathBuf>,
 
     /// When to use colour
     #[arg(long, value_enum, value_name = "WHEN", default_value_t)]

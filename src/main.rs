@@ -6,10 +6,13 @@ use crashdummy::cli::{Cli, exit};
 use crashdummy::engine::{self, Silent};
 use crashdummy::model::{Report, Verdict};
 use crashdummy::scenario::Scenario;
-use crashdummy::ui::layout;
+use crashdummy::ui::files::Target;
 use crashdummy::ui::progress::Progress;
 use crashdummy::ui::terminal::{self, Style};
+use crashdummy::ui::{badge, html, layout, svg};
 use crashdummy::{Error, interrupt, scenarios};
+
+type Render = fn(&Report) -> String;
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -34,7 +37,20 @@ fn run(cli: &Cli) -> crashdummy::Result<u8> {
         print(&terminal::render(&layout::list(&scenarios, terminal::shape()), style))?;
         return Ok(exit::OK);
     }
+    // Before the long run, so that a wrong path is not noticed only at its end.
+    let mut files: Vec<(Target, Render)> = Vec::new();
+    for (path, render) in
+        [(&cli.html, html::render as Render), (&cli.svg, svg::render), (&cli.badge, badge::render)]
+    {
+        if let Some(path) = path {
+            files.push((Target::new(path)?, render));
+        }
+    }
+
     let report = test(cli, &scenarios)?;
+    for (target, render) in &files {
+        target.write(&render(&report))?;
+    }
     if cli.json {
         let json = serde_json::to_string_pretty(&report)
             .map_err(|e| Error::msg(format!("cannot write the report as JSON: {e}")))?;

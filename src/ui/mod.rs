@@ -1,11 +1,17 @@
-//! Everything the user sees. [`layout`] turns a [`Report`] into lines of styled spans,
-//! which [`terminal`] prints.
+//! Everything the user sees. [`layout`] turns a [`Report`] into lines of styled spans;
+//! the terminal and the SVG image are two renderings of those lines. The HTML page and
+//! the badge are built from the report directly.
 //!
 //! Text that comes from the tested command is untrusted. It passes [`text::clean`]
-//! before it is laid out.
+//! before it is laid out, and is escaped where it enters HTML or SVG.
 
+pub mod badge;
+pub mod files;
+pub mod html;
 pub mod layout;
+mod marker;
 pub mod progress;
+pub mod svg;
 pub mod terminal;
 pub mod text;
 
