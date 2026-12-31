@@ -3,7 +3,7 @@ use crate::error::Result;
 use crate::model::{Group, Severity, Verdict};
 use crate::runner::{Exit, Stdin};
 use crate::scenario::{Info, Outcome, Scenario};
-use crate::scenarios::paths::{compare, evidence, said_something};
+use crate::scenarios::paths::{compare, confirmed_output, evidence, said_something};
 
 /// Standard input does not exist, as under some service managers.
 pub struct ClosedStdin;
@@ -27,6 +27,13 @@ impl Scenario for ClosedStdin {
         spec.stdin = Stdin::Closed;
         let run = ctx.run(&spec)?;
         let judgement = ctx.judge(&sandbox, &run)?;
+        let output = confirmed_output(ctx, &sandbox, &run, || {
+            let sandbox = ctx.sandbox()?;
+            let mut spec = ctx.spec(&sandbox)?;
+            spec.stdin = Stdin::Closed;
+            let run = ctx.run(&spec)?;
+            Ok((sandbox, run))
+        })?;
         ctx.discard(&sandbox);
 
         let died = judgement.crash.is_some() || !matches!(run.exit, Exit::Code(_));
@@ -37,8 +44,10 @@ impl Scenario for ClosedStdin {
                 "neither crashes nor hangs without its input ({ending}); the result is not judged"
             )));
         }
-        let Some(problem) = judgement.problem() else {
-            return Ok(Outcome::pass("same result without standard input"));
+        let (problem, only_output) = match (judgement.problem(), output) {
+            (Some(problem), _) => (problem, false),
+            (None, Some(change)) => (change, true),
+            (None, None) => return Ok(Outcome::pass("same result without standard input")),
         };
         let refused = !died && !judgement.exit_ok;
         if refused && said_something(&run) {
@@ -51,7 +60,7 @@ impl Scenario for ClosedStdin {
         let finding = ctx.finding(ID, &[], format!("without standard input: {problem}"), details);
         Ok(if refused {
             Outcome::warn("refuses to work without standard input, but does not say why", vec![finding])
-        } else if compare(&judgement) == Verdict::Warn {
+        } else if only_output || compare(&judgement) == Verdict::Warn {
             Outcome::warn("output differs without standard input", vec![finding])
         } else {
             Outcome::fail("does not cope with a closed standard input", vec![finding])

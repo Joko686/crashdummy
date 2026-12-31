@@ -67,12 +67,12 @@ impl Scenario for ClosedStdout {
         }
         endings.dedup();
         let mut summary = format!(
-            "ends in an orderly way without a reader ({})",
+            "ends cleanly without a reader ({})",
             endings.join(" or ").replace("or exited with ", "or ")
         );
         // Then everything may have fitted into the pipe before the reader left.
         if printed <= PIPE {
-            summary += "; prints too little to be sure about one that leaves later";
+            summary += "; too little output to test a later exit";
         }
         Ok(Outcome::pass(summary))
     }

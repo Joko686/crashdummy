@@ -62,7 +62,10 @@ fn assess(writes: bool, judgement: &Judgement, run: &Finished) -> std::result::R
         return Ok("works although the directory is read-only".to_owned());
     }
     match run.exit {
-        Exit::Code(0) => Err("reports success although its files are missing or outdated".to_owned()),
+        // With `--expect-exit`, success has another number.
+        Exit::Code(code) if code == 0 || judgement.exit_ok => {
+            Err("reports success although its files are missing or outdated".to_owned())
+        }
         Exit::Code(_) if !writes => Err(format!(
             "{}, although a normal run writes nothing into the directory",
             describe_exit(run.exit)

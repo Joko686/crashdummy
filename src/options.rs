@@ -60,8 +60,13 @@ impl Options {
     pub fn shared_args(&self) -> Vec<String> {
         let mut args = Vec::new();
         let mut push = |name: &str, value: String| {
-            args.push(name.to_owned());
-            args.push(value);
+            // `--ignore -x` would be read as two options.
+            if value.starts_with('-') {
+                args.push(format!("{name}={value}"));
+            } else {
+                args.push(name.to_owned());
+                args.push(value);
+            }
         };
         if let Some(dir) = &self.dir {
             push("--dir", dir.display().to_string());
@@ -81,9 +86,32 @@ impl Options {
         if self.expect_exit != 0 {
             push("--expect-exit", self.expect_exit.to_string());
         }
+        let normal = Options::new(Vec::new());
+        if self.timeout != normal.timeout {
+            push("--timeout", self.timeout.as_secs().to_string());
+        }
+        if self.limits.bytes != normal.limits.bytes {
+            push("--max-copy-mb", (self.limits.bytes / 1_000_000).to_string());
+        }
         if self.allow_outside {
             args.push("--allow-outside".to_owned());
         }
         args
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reproduce_commands_keep_what_matters() {
+        let mut options = Options::new(vec!["x".into()]);
+        assert_eq!(options.shared_args(), [""; 0]);
+        options.ignore = vec!["-x".to_owned(), "*.log".to_owned()];
+        options.timeout = Duration::from_secs(120);
+        options.limits.bytes = 1_000_000_000;
+        let expected = ["--ignore=-x", "--ignore", "*.log", "--timeout", "120", "--max-copy-mb", "1000"];
+        assert_eq!(options.shared_args(), expected);
     }
 }

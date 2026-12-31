@@ -8,8 +8,8 @@ use crate::context::{Context, Lab, source_dir};
 use crate::error::{Error, Result};
 use crate::model::{BaselineReport, CheckReport, Report, SCHEMA};
 use crate::options::Options;
+use crate::outside;
 use crate::rating;
-use crate::resolve::resolve_program;
 use crate::sandbox::{Workspace, canonical};
 use crate::scenario::{Info, Outcome, Scenario};
 use crate::shorten::Paths;
@@ -54,13 +54,8 @@ pub fn run(options: &Options, scenarios: &[&dyn Scenario], observer: &dyn Observ
     let started = Instant::now();
     let scenarios = select(scenarios, options)?;
     let source = canonical(&source_dir(options))?;
-    // Checked before copying, so that a typo is answered at once.
-    let name = options.command[0].to_string_lossy();
-    if resolve_program(&name, &source).is_none() {
-        return Err(Error::msg(format!("command not found: {name}")));
-    }
-    refuse_outside_arguments(options, &source)?;
-    let space = Workspace::create(&source, &options.exclude, options.limits, options.keep)?;
+    outside::check_command(options, &source)?;
+    let space = Workspace::create(&source, options)?;
     let lab = Lab::new(options, &space);
     observer.started(&options.command_text(), space.root());
 
@@ -145,24 +140,4 @@ fn control_run(ctx: &Context) -> Result<Option<String>> {
     let problem = ctx.judge(&sandbox, &run)?.problem();
     ctx.discard(&sandbox);
     Ok(problem)
-}
-
-/// Arguments that name the original directory bypass the sandbox: the command would be
-/// killed while it writes to the user's real files.
-fn refuse_outside_arguments(options: &Options, source: &Path) -> Result<()> {
-    let plain = |text: &str| {
-        let text = text.replace('\\', "/");
-        if cfg!(windows) { text.to_lowercase() } else { text }
-    };
-    let source = plain(&source.to_string_lossy());
-    if options.allow_outside || source.trim_end_matches('/').len() < 3 {
-        return Ok(());
-    }
-    match options.command_text().iter().skip(1).find(|arg| plain(arg).contains(&source)) {
-        None => Ok(()),
-        Some(arg) => Err(Error::msg(format!(
-            "the argument '{arg}' points to the original directory, so runs would work on your real files\n\
-             use a path relative to the tested directory, or pass --allow-outside if that is fine"
-        ))),
-    }
 }

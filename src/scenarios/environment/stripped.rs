@@ -7,7 +7,7 @@ use crate::error::Result;
 use crate::model::{Group, Severity, Verdict};
 use crate::runner::{Env, Exit};
 use crate::scenario::{Info, Outcome, Scenario};
-use crate::scenarios::paths::{compare, evidence, said_something};
+use crate::scenarios::paths::{compare, confirmed_output, evidence, said_something};
 
 pub(super) struct NoHome;
 pub(super) struct MinEnv;
@@ -26,7 +26,7 @@ impl Scenario for NoHome {
             title: "No home directory",
             group: Group::Environment,
             severity: Severity::Major,
-            about: "Removes HOME, USERPROFILE and XDG_*; the command should work or say what it lacks.",
+            about: "Removes HOME, USERPROFILE and XDG_*; the command should work, or at least say what it lacks.",
         }
     }
 
@@ -55,7 +55,7 @@ impl Scenario for MinEnv {
             title: "Almost empty environment",
             group: Group::Environment,
             severity: Severity::Minor,
-            about: "Keeps only PATH, temp and system variables; the command should work or say what it lacks.",
+            about: "Keeps only PATH, temp and system variables; the command should work, or at least say what it lacks.",
         }
     }
 
@@ -90,7 +90,7 @@ fn is_home(name: &OsStr) -> bool {
 fn run_without(
     ctx: &Context,
     id: &str,
-    change: impl FnOnce(&mut Env),
+    change: impl Fn(&mut Env),
     what: &str,
     detail: String,
 ) -> Result<Outcome> {
@@ -99,10 +99,19 @@ fn run_without(
     change(&mut spec.env);
     let run = ctx.run(&spec)?;
     let judgement = ctx.judge(&sandbox, &run)?;
+    let output = confirmed_output(ctx, &sandbox, &run, || {
+        let sandbox = ctx.sandbox()?;
+        let mut spec = ctx.spec(&sandbox)?;
+        change(&mut spec.env);
+        let run = ctx.run(&spec)?;
+        Ok((sandbox, run))
+    })?;
     ctx.discard(&sandbox);
 
-    let Some(problem) = judgement.problem() else {
-        return Ok(Outcome::pass(format!("works without {what}")));
+    let (problem, only_output) = match (judgement.problem(), output) {
+        (Some(problem), _) => (problem, false),
+        (None, Some(change)) => (change, true),
+        (None, None) => return Ok(Outcome::pass(format!("works without {what}"))),
     };
     let refused = !judgement.exit_ok
         && judgement.crash.is_none()
@@ -114,7 +123,7 @@ fn run_without(
     Ok(if refused {
         let code = describe_exit(run.exit);
         Outcome::warn(format!("stops working without {what}, with a message ({code})"), vec![finding])
-    } else if compare(&judgement) == Verdict::Warn {
+    } else if only_output || compare(&judgement) == Verdict::Warn {
         Outcome::warn(format!("output differs without {what}"), vec![finding])
     } else {
         Outcome::fail(format!("stops working without {what}"), vec![finding])

@@ -13,6 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::error::{Error, Result};
 use crate::glob;
+use crate::options::Options;
 
 /// Limits for the copied directory, so `crashdummy` in `$HOME` stops early.
 #[derive(Debug, Clone, Copy)]
@@ -44,7 +45,7 @@ pub struct Sandbox {
 }
 
 impl Workspace {
-    pub fn create(source: &Path, exclude: &[String], limits: Limits, keep: bool) -> Result<Self> {
+    pub fn create(source: &Path, options: &Options) -> Result<Self> {
         let source = canonical(source)?;
         if !source.is_dir() {
             return Err(Error::msg(format!("{} is not a directory", source.display())));
@@ -52,17 +53,19 @@ impl Workspace {
         let base = canonical(&std::env::temp_dir())?;
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() & 0xFFFF_FFFF);
         let root = base.join(format!("crashdummy-{}-{stamp:08x}", std::process::id()));
-        fs::create_dir(&root).map_err(|e| Error::io("create", &root, &e))?;
+        create_private(&root).map_err(|e| Error::io("create", &root, &e))?;
 
         let leaf = source.file_name().map_or_else(|| OsString::from("work"), OsStr::to_owned);
-        let mut workspace = Workspace { root, leaf, next: Cell::new(0), keep, notes: Vec::new() };
+        let mut workspace =
+            Workspace { root, leaf, next: Cell::new(0), keep: options.keep, notes: Vec::new() };
         let seed = workspace.seed();
         let mut copier = Copier {
             source: source.clone(),
             seed: seed.clone(),
             skip: workspace.root.clone(),
-            exclude,
-            limits,
+            exclude: &options.exclude,
+            limits: options.limits,
+            allow_outside: options.allow_outside,
             bytes: 0,
             entries: 0,
             ancestors: vec![source.clone()],
@@ -137,6 +140,7 @@ struct Copier<'a> {
     skip: PathBuf,
     exclude: &'a [String],
     limits: Limits,
+    allow_outside: bool,
     bytes: u64,
     entries: usize,
     /// Real paths of the directories being copied, to stop at link cycles.
@@ -165,6 +169,13 @@ impl Copier<'_> {
             if kind.is_dir() {
                 self.subdirectory(&path, &target, &inside)?;
             } else if kind.is_file() {
+                if name == ".git" && !self.allow_outside && leads_to_repository(&path) {
+                    self.notes.push(format!(
+                        "{inside} leads to a repository outside the directory and was not copied, so the \
+                         command sees no git repository; --allow-outside copies it"
+                    ));
+                    continue;
+                }
                 self.file(&path, &target)?;
             } else if kind.is_symlink() {
                 self.link(&path, &target, &inside)?;
@@ -233,6 +244,23 @@ impl Copier<'_> {
         }
         Ok(())
     }
+}
+
+/// In linked worktrees, `.git` is a file with the path of the real repository. A copy of
+/// it would let the command change the index and leave locks there.
+fn leads_to_repository(file: &Path) -> bool {
+    fs::read_to_string(file).is_ok_and(|text| {
+        text.strip_prefix("gitdir:").is_some_and(|path| Path::new(path.trim()).is_absolute())
+    })
+}
+
+/// Other users must not read copies of files that a private directory protected.
+fn create_private(dir: &Path) -> io::Result<()> {
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir)
 }
 
 fn join(parent: &str, name: &str) -> String {

@@ -110,3 +110,11 @@ fn the_permissions_are_restored() {
     }
     std::fs::remove_dir_all(kept).unwrap();
 }
+
+#[test]
+fn success_with_another_exit_code_is_still_a_claim_of_success() {
+    let program = fixture("ignores_write_error");
+    let (report, _) =
+        Project::new(&[]).report(&["--only", "read-only", "--expect-exit", "3"], &program, &["3"]);
+    assert_eq!(report["checks"][0]["verdict"], "fail", "{report:#}");
+}

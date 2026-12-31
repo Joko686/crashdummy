@@ -37,7 +37,7 @@ fn a_good_command_fails_nothing() {
 #[test]
 fn an_orderly_end_without_a_reader_passes() {
     let check = Project::new(&[]).check("stdout-closed", "prints_a_lot", &["quiet"]);
-    assert_check(&check, "pass", "orderly");
+    assert_check(&check, "pass", "ends cleanly");
     assert!(!check["summary"].as_str().unwrap().contains("too little"), "{check:#}");
 }
 

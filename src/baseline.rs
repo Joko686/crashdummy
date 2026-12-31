@@ -7,7 +7,7 @@ use crate::context::{Lab, describe_exit};
 use crate::crash;
 use crate::error::Result;
 use crate::model::BaselineReport;
-use crate::runner::Exit;
+use crate::runner::{CAPTURE_LIMIT, Exit};
 use crate::sandbox::Sandbox;
 use crate::tree::{Normaliser, Tree};
 
@@ -22,6 +22,8 @@ pub struct Baseline {
     /// Median duration of a run.
     pub duration: Duration,
     pub exit_code: i32,
+    /// A normal run already ends like a crash, with `--expect-exit`.
+    pub crashes: bool,
     /// The files before any run.
     pub before: Tree,
     /// The files after a clean run.
@@ -48,6 +50,8 @@ pub fn measure(lab: &Lab) -> Result<Measured> {
     let mut report = BaselineReport::default();
     let mut notes = Vec::new();
     let mut runs = Vec::new();
+    let mut crashes = false;
+    let mut cut = false;
     let first_start = Instant::now();
 
     for number in 1..=RUNS {
@@ -76,11 +80,13 @@ pub fn measure(lab: &Lab) -> Result<Measured> {
             report.problem = Some(problem);
             return Ok(Measured { report, baseline: None, notes });
         }
+        crashes |= crash::signature(&run).is_some();
         let after = lab.tree(&sandbox)?;
         if let Some(complaint) = lab.verify(&sandbox)? {
             report.problem = Some(format!("after a normal run, the {complaint}"));
             return Ok(Measured { report, baseline: None, notes });
         }
+        cut |= run.stdout.len() >= CAPTURE_LIMIT;
         let stdout = Normaliser::new(&sandbox).apply(&run.stdout);
         runs.push((sandbox, before, after, stdout, run.duration));
     }
@@ -128,15 +134,21 @@ pub fn measure(lab: &Lab) -> Result<Measured> {
         notes.push(format!("files that differ between normal runs are judged only by --verify: {list}"));
     }
 
+    if !report.stdout_stable && lab.options.verify.is_none() {
+        notes.push("stdout differs between normal runs, so it is not compared".to_owned());
+    }
+
     let baseline = Baseline {
         duration,
         exit_code: lab.options.expect_exit,
+        crashes,
         before,
         after,
         writes,
         reference,
         volatile,
-        stdout: report.stdout_stable.then_some(stdout),
+        // Of more than that, only the beginning is known.
+        stdout: (report.stdout_stable && !cut).then_some(stdout),
     };
     Ok(Measured { report, baseline: Some(baseline), notes })
 }

@@ -32,7 +32,7 @@ impl Scenario for Locale {
             .collect();
         let mut tested = format!("locale {}", names.join(", "));
         if cfg!(windows) {
-            tested += " (variables only; most Windows programs use the system settings instead)";
+            tested += " (variables only, which many Windows programs ignore)";
         } else if names.len() < WANTED.len() {
             tested += " (the other test locales are not installed)";
         }

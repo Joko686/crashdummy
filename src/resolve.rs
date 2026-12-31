@@ -2,13 +2,42 @@
 
 use std::path::{Path, PathBuf};
 
+/// Why there is no program of that name.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Missing {
+    Program,
+    /// The directory has such a file, but only `./name` starts it.
+    Prefix,
+    /// The file exists, but the system cannot start it by itself.
+    Interpreter,
+}
+
+/// Like [`resolve_program`], with the reason for a failure.
+pub fn find_program(program: &str, dir: &Path) -> Result<PathBuf, Missing> {
+    resolve_program(program, dir).ok_or_else(|| {
+        let own = dir.join(program);
+        if is_bare(program) {
+            if executable(&own).is_some() { Missing::Prefix } else { Missing::Program }
+        } else if own.is_file() {
+            Missing::Interpreter
+        } else {
+            Missing::Program
+        }
+    })
+}
+
+/// A name to look up in `PATH`, not the path of a file.
+fn is_bare(program: &str) -> bool {
+    Path::new(program).components().count() == 1 && !program.starts_with('.')
+}
+
 /// Resolves `program` the way a shell in `dir` would, so that `./tool` means the copy.
 pub fn resolve_program(program: &str, dir: &Path) -> Option<PathBuf> {
     let as_path = Path::new(program);
     if as_path.is_absolute() {
         return executable(as_path);
     }
-    if as_path.components().count() > 1 || program.starts_with('.') {
+    if !is_bare(program) {
         return executable(&dir.join(as_path));
     }
     let path = std::env::var_os("PATH")?;

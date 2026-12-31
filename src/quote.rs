@@ -9,7 +9,7 @@ pub fn arg(text: &str) -> String {
     if plain {
         text.to_owned()
     } else if cfg!(windows) {
-        // Works in cmd and, for arguments without `$` or backticks, in PowerShell.
+        // Works in cmd and, for arguments without `$`, backticks and quotes, in PowerShell.
         let mut quoted = String::from('"');
         let mut backslashes = 0;
         for c in text.chars() {

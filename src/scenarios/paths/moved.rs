@@ -4,7 +4,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::{compare, evidence};
+use super::{compare, confirmed_output, evidence};
 use crate::context::Context;
 use crate::error::Result;
 use crate::model::{Group, Severity, Verdict};
@@ -76,18 +76,34 @@ fn stored_spelling(mut path: PathBuf, relative: &Path) -> PathBuf {
     path
 }
 
+/// Another fresh copy at the same place below its temporary directory.
+fn twin(ctx: &Context, sandbox: &Sandbox) -> Result<Sandbox> {
+    let place = sandbox.outer.join("w");
+    let relative = sandbox.work.strip_prefix(&place).unwrap_or(Path::new("work"));
+    let mut twin = ctx.sandbox_at(relative)?;
+    twin.work = twin.outer.join("w").join(relative);
+    Ok(twin)
+}
+
 /// Runs the command in `sandbox` and compares the result with the baseline.
 pub(super) fn run_in(ctx: &Context, id: &str, sandbox: &Sandbox, place: &str) -> Result<Outcome> {
     let run = ctx.run(&ctx.spec(sandbox)?)?;
     let judgement = ctx.judge(sandbox, &run)?;
+    let output = confirmed_output(ctx, sandbox, &run, || {
+        let sandbox = twin(ctx, sandbox)?;
+        let run = ctx.run(&ctx.spec(&sandbox)?)?;
+        Ok((sandbox, run))
+    })?;
     let relative = sandbox.work.strip_prefix(&sandbox.outer).unwrap_or(&sandbox.work).display().to_string();
     ctx.discard(sandbox);
 
     let verdict = compare(&judgement);
-    let Some(problem) = judgement.problem() else {
-        return Ok(Outcome::pass(format!("same result {place}")));
-    };
     let mut details = evidence(&judgement, &run);
+    let (problem, verdict) = match (judgement.problem(), output) {
+        (Some(problem), _) => (problem, verdict),
+        (None, Some(change)) => (change, Verdict::Warn),
+        (None, None) => return Ok(Outcome::pass(format!("same result {place}"))),
+    };
     details.push(format!("working directory: <temp>/{}", relative.replace('\\', "/")));
     let finding = ctx.finding(id, &[], format!("{place}: {problem}"), details);
     Ok(if verdict == Verdict::Warn {
