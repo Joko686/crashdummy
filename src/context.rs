@@ -11,6 +11,7 @@ use crate::crash;
 use crate::error::{Error, Result};
 use crate::model::Finding;
 use crate::options::Options;
+use crate::outside::GIT_LOCATION;
 use crate::pty;
 use crate::quote;
 use crate::resolve::resolve_program;
@@ -74,6 +75,11 @@ impl<'a> Lab<'a> {
         // Shells update `PWD` only for themselves; a stale one points to the original.
         env.set("PWD", &sandbox.work);
         env.remove("OLDPWD");
+        if !self.options.allow_outside {
+            for name in GIT_LOCATION {
+                env.remove(name);
+            }
+        }
         env
     }
 

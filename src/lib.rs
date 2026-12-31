@@ -14,6 +14,7 @@ pub mod glob;
 pub mod interrupt;
 pub mod model;
 pub mod options;
+mod outside;
 pub mod pty;
 pub mod quote;
 pub mod rating;
