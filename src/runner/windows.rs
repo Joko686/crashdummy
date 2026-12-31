@@ -9,7 +9,7 @@ use std::os::windows::process::CommandExt;
 use std::process::{Child, Command, ExitStatus};
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
 };
@@ -49,7 +49,7 @@ pub fn start(command: &mut Command) -> io::Result<(Child, Tree)> {
     let mut child = command.spawn()?;
     // SAFETY: both handles are open and owned by us.
     let assigned = unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) };
-    let started = if assigned == 0 { Err(io::Error::last_os_error()) } else { resume(child.id()) };
+    let started = if assigned == 0 { Err(io::Error::last_os_error()) } else { resume(&child) };
     if let Err(error) = started {
         let _ = child.kill();
         let _ = child.wait();
@@ -85,9 +85,22 @@ fn create_job() -> io::Result<OwnedHandle> {
     Ok(job)
 }
 
-/// Resumes the only thread of a process that was started suspended. The standard library
-/// does not expose the thread handle, so the thread is looked up by its owner.
-fn resume(process: u32) -> io::Result<()> {
+#[link(name = "ntdll", kind = "raw-dylib")]
+unsafe extern "system" {
+    /// Not in the official headers, but unchanged since Windows XP.
+    fn NtResumeProcess(process: HANDLE) -> i32;
+}
+
+/// Resumes a process that was started suspended. The standard library does not expose
+/// the thread handle. Looking the thread up needs a snapshot of all threads of the
+/// system, which can take 80 ms: too long to start two instances at the same time, so
+/// that is only the fallback.
+fn resume(child: &Child) -> io::Result<()> {
+    // SAFETY: the process handle is open, owned by `child` and has all access rights.
+    if unsafe { NtResumeProcess(child.as_raw_handle()) } >= 0 {
+        return Ok(());
+    }
+    let process = child.id();
     // SAFETY: the snapshot handle is checked and then owned; `entry` has its size set.
     unsafe {
         let handle = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
