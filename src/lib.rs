@@ -5,6 +5,7 @@
 //! collects everything in a [`model::Report`], which [`ui`] renders.
 
 pub mod baseline;
+pub mod cli;
 pub mod context;
 pub mod crash;
 pub mod engine;
@@ -19,6 +20,8 @@ pub mod resolve;
 pub mod runner;
 pub mod sandbox;
 pub mod scenario;
+pub mod scenarios;
 pub mod tree;
+pub mod ui;
 
 pub use error::{Error, Result};

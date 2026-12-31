@@ -1,0 +1,177 @@
+//! Command line of crashdummy itself.
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use clap::Parser;
+
+use crate::options::Options;
+
+/// Exit codes, also listed in `--help` and the README.
+pub mod exit {
+    pub const OK: u8 = 0;
+    pub const FINDINGS: u8 = 1;
+    pub const USAGE: u8 = 2;
+    pub const NOT_RATED: u8 = 3;
+    pub const INTERRUPTED: u8 = 130;
+}
+
+const WARNING: &str = "\
+Your command really runs, about 50 times, and gets killed on purpose. It runs in
+temporary copies of the current directory, but everything else is real: network,
+databases, your home directory. Do not use it on deploy scripts or on anything
+else with effects outside its directory.";
+
+const AFTER: &str = "\
+Exit codes:
+  0    rated, no failed check (with --min-stars: enough stars)
+  1    at least one failed check (with --min-stars: too few stars)
+  2    wrong usage, or crashdummy itself could not run
+  3    not rated: the command fails, hangs or is not deterministic in normal runs
+  130  interrupted
+
+Examples:
+  crashdummy -- ./build.sh
+  crashdummy --exclude target -- cargo metadata --offline
+  crashdummy --verify \"python check.py\" --min-stars 4 -- python convert.py in.csv";
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "crashdummy",
+    version,
+    about = "A crash test for any command-line program: up to five stars, with reasons.",
+    long_about = format!("A crash test for any command-line program: up to five stars, with reasons.\n\n{WARNING}"),
+    after_help = "Your command really runs, many times. See --help before testing anything with outside effects.",
+    after_long_help = AFTER,
+)]
+pub struct Cli {
+    /// The command to test, after `--`
+    #[arg(last = true, required_unless_present = "list", value_name = "COMMAND")]
+    pub command: Vec<OsString>,
+
+    /// List all checks and exit
+    #[arg(long)]
+    pub list: bool,
+
+    /// Run only these checks (comma-separated ids)
+    #[arg(long, value_name = "IDS", value_delimiter = ',')]
+    pub only: Vec<String>,
+
+    /// Leave out these checks (comma-separated ids)
+    #[arg(long, value_name = "IDS", value_delimiter = ',')]
+    pub skip: Vec<String>,
+
+    /// Shell command that decides whether the result is correct (exit code 0)
+    ///
+    /// Runs in the sandbox after each tested run. Files that differ between normal runs
+    /// are then left to this command instead of making the test impossible.
+    #[arg(long, value_name = "COMMAND")]
+    pub verify: Option<String>,
+
+    /// Directory to copy and run in [default: current directory]
+    #[arg(long, value_name = "DIR")]
+    pub dir: Option<PathBuf>,
+
+    /// Do not copy matching files (repeatable), e.g. node_modules
+    #[arg(long, value_name = "GLOB")]
+    pub exclude: Vec<String>,
+
+    /// Do not compare matching files (repeatable), e.g. '*.log'
+    #[arg(long, value_name = "GLOB")]
+    pub ignore: Vec<String>,
+
+    /// File to feed to the command as standard input [default: nothing]
+    #[arg(long, value_name = "FILE")]
+    pub stdin: Option<PathBuf>,
+
+    /// Exit code of a normal run
+    #[arg(long, value_name = "CODE", default_value_t = 0, allow_negative_numbers = true)]
+    pub expect_exit: i32,
+
+    /// Longest time for a single run, in seconds
+    #[arg(long, value_name = "SECONDS", default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..=86_400))]
+    pub timeout: u64,
+
+    /// How many moments to kill the command at
+    #[arg(long, value_name = "N", default_value_t = 8, value_parser = clap::value_parser!(u32).range(1..=1000))]
+    pub kills: u32,
+
+    /// Kill at exactly these moments instead, in milliseconds (comma-separated)
+    #[arg(long, value_name = "MS", value_delimiter = ',', value_parser = clap::value_parser!(u64).range(0..=86_400_000))]
+    pub kill_at: Vec<u64>,
+
+    /// Exit with 1 only below this many stars
+    #[arg(long, value_name = "STARS", value_parser = stars)]
+    pub min_stars: Option<f32>,
+
+    /// Print the report as JSON
+    #[arg(long)]
+    pub json: bool,
+
+    /// Keep the temporary directories and print where they are
+    #[arg(long)]
+    pub keep: bool,
+
+    /// Accept arguments that point to the original directory
+    #[arg(long)]
+    pub allow_outside: bool,
+
+    /// Largest directory to copy, in megabytes
+    #[arg(long, value_name = "MB", default_value_t = 500, value_parser = clap::value_parser!(u64).range(1..=1_000_000))]
+    pub max_copy_mb: u64,
+}
+
+fn stars(text: &str) -> Result<f32, String> {
+    match text.parse::<f32>() {
+        Ok(value) if (0.0..=5.0).contains(&value) => Ok(value),
+        _ => Err("expected a number from 0 to 5".to_owned()),
+    }
+}
+
+impl Cli {
+    pub fn options(&self) -> Options {
+        let mut options = Options::new(self.command.clone());
+        options.dir = self.dir.clone();
+        options.only = self.only.clone();
+        options.skip = self.skip.clone();
+        options.verify = self.verify.clone();
+        options.ignore = self.ignore.clone();
+        options.exclude = self.exclude.clone();
+        // The command runs elsewhere, so a relative path has to be resolved here.
+        options.stdin = self.stdin.as_ref().map(|p| std::path::absolute(p).unwrap_or_else(|_| p.clone()));
+        options.expect_exit = self.expect_exit;
+        options.timeout = Duration::from_secs(self.timeout);
+        options.kills = self.kills;
+        options.kill_at = self.kill_at.iter().map(|&ms| Duration::from_millis(ms)).collect();
+        options.keep = self.keep;
+        options.allow_outside = self.allow_outside;
+        options.limits.bytes = self.max_copy_mb * 1_000_000;
+        options
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn definition_is_consistent() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn options_of_the_command_are_not_ours() {
+        let cli = Cli::try_parse_from(["crashdummy", "--json", "--", "tool", "--json", "--help"]).unwrap();
+        assert_eq!(cli.command, ["tool", "--json", "--help"]);
+    }
+
+    #[test]
+    fn a_command_is_required_unless_listing() {
+        assert!(Cli::try_parse_from(["crashdummy"]).is_err());
+        assert!(Cli::try_parse_from(["crashdummy", "--list"]).is_ok());
+        assert!(Cli::try_parse_from(["crashdummy", "--min-stars", "6", "--", "x"]).is_err());
+        assert!(Cli::try_parse_from(["crashdummy", "--min-stars", "NaN", "--", "x"]).is_err());
+    }
+}
