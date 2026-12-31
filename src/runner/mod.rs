@@ -14,10 +14,10 @@ use crate::interrupt;
 
 #[cfg(unix)]
 #[path = "unix.rs"]
-mod platform;
+pub(crate) mod platform;
 #[cfg(windows)]
 #[path = "windows.rs"]
-mod platform;
+pub(crate) mod platform;
 
 /// Only this much of each output stream is kept; the rest is read and dropped.
 pub const CAPTURE_LIMIT: usize = 1 << 20;
@@ -149,7 +149,8 @@ pub fn spawn(spec: &RunSpec) -> Result<Running> {
         .map_err(|e| Error::msg(format!("cannot start {}: {e}", describe(&spec.program))))?;
     let started = Instant::now();
     drop(child.stdin.take() as Option<ChildStdin>);
-    let stdout: Option<ChildStdout> = child.stdout.take();
+    // Closed here and not by the reading thread, which may start later than the command.
+    let stdout: Option<ChildStdout> = child.stdout.take().filter(|_| spec.stdout != Stdout::CloseAfter(0));
     let stderr: Option<ChildStderr> = child.stderr.take();
     let stop_after = match spec.stdout {
         Stdout::Capture => None,
@@ -242,13 +243,13 @@ impl Drop for Running {
 
 /// Reads a pipe on its own thread so that a chatty command never blocks.
 #[derive(Debug)]
-struct Capture {
+pub(crate) struct Capture {
     content: Arc<Mutex<Vec<u8>>>,
     finished: Receiver<()>,
 }
 
 impl Capture {
-    fn start(pipe: Option<impl Read + Send + 'static>, stop_after: Option<usize>) -> Self {
+    pub(crate) fn start(pipe: Option<impl Read + Send + 'static>, stop_after: Option<usize>) -> Self {
         let content = Arc::new(Mutex::new(Vec::new()));
         let (sender, finished) = channel();
         if let Some(mut pipe) = pipe {
@@ -273,8 +274,14 @@ impl Capture {
         Capture { content, finished }
     }
 
+    /// How much has arrived so far.
+    #[cfg(windows)]
+    pub(crate) fn len(&self) -> usize {
+        lock(&self.content).len()
+    }
+
     /// Waits briefly for the end of the stream: a daemon that escaped may hold it open.
-    fn take(&self) -> Vec<u8> {
+    pub(crate) fn take(&self) -> Vec<u8> {
         let _ = self.finished.recv_timeout(Duration::from_secs(1));
         std::mem::take(&mut *lock(&self.content))
     }

@@ -4,7 +4,7 @@
 
 use std::io;
 use std::mem::size_of;
-use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::os::windows::io::{AsHandle, AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle};
 use std::os::windows::process::CommandExt;
 use std::process::{Child, Command, ExitStatus};
 use std::time::{Duration, Instant};
@@ -45,17 +45,15 @@ pub fn prepare(command: &mut Command, _close_stdin: bool) {
 }
 
 pub fn start(command: &mut Command) -> io::Result<(Child, Tree)> {
-    let job = create_job()?;
     let mut child = command.spawn()?;
-    // SAFETY: both handles are open and owned by us.
-    let assigned = unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) };
-    let started = if assigned == 0 { Err(io::Error::last_os_error()) } else { resume(&child) };
-    if let Err(error) = started {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(error);
+    match Tree::adopt(child.as_handle(), child.id()) {
+        Ok(tree) => Ok((child, tree)),
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            Err(error)
+        }
     }
-    Ok((child, Tree { job }))
 }
 
 fn create_job() -> io::Result<OwnedHandle> {
@@ -95,12 +93,11 @@ unsafe extern "system" {
 /// the thread handle. Looking the thread up needs a snapshot of all threads of the
 /// system, which can take 80 ms: too long to start two instances at the same time, so
 /// that is only the fallback.
-fn resume(child: &Child) -> io::Result<()> {
-    // SAFETY: the process handle is open, owned by `child` and has all access rights.
-    if unsafe { NtResumeProcess(child.as_raw_handle()) } >= 0 {
+fn resume(handle: BorrowedHandle, process: u32) -> io::Result<()> {
+    // SAFETY: the process handle is open and, as we created the process, has all access rights.
+    if unsafe { NtResumeProcess(handle.as_raw_handle()) } >= 0 {
         return Ok(());
     }
-    let process = child.id();
     // SAFETY: the snapshot handle is checked and then owned; `entry` has its size set.
     unsafe {
         let handle = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
@@ -134,6 +131,17 @@ pub fn exit(status: ExitStatus) -> Exit {
 }
 
 impl Tree {
+    /// Puts a process that was created suspended into a job of its own and lets it run.
+    pub fn adopt(process: BorrowedHandle, id: u32) -> io::Result<Tree> {
+        let job = create_job()?;
+        // SAFETY: both handles are open.
+        if unsafe { AssignProcessToJobObject(job.as_raw_handle(), process.as_raw_handle()) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        resume(process, id)?;
+        Ok(Tree { job })
+    }
+
     pub fn has_exited(&mut self, child: &mut Child) -> Result<bool> {
         child
             .try_wait()
@@ -142,6 +150,10 @@ impl Tree {
     }
 
     pub fn kill(&mut self, _child: &mut Child) {
+        self.terminate();
+    }
+
+    pub fn terminate(&mut self) {
         // SAFETY: the job handle is open and owned by us.
         unsafe {
             TerminateJobObject(self.job.as_raw_handle(), 1);

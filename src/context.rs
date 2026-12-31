@@ -11,6 +11,7 @@ use crate::crash;
 use crate::error::{Error, Result};
 use crate::model::Finding;
 use crate::options::Options;
+use crate::pty;
 use crate::quote;
 use crate::resolve::resolve_program;
 use crate::runner::{self, Env, Exit, Finished, Program, RunSpec, Running, Stdin, Stdout};
@@ -85,6 +86,12 @@ impl<'a> Lab<'a> {
         runner::spawn(spec)
     }
 
+    /// Like [`run`](Self::run), but the output goes to a terminal instead of pipes.
+    pub fn run_in_terminal(&self, spec: &RunSpec) -> Result<Finished> {
+        self.runs.set(self.runs.get() + 1);
+        pty::run(spec)
+    }
+
     pub fn runs(&self) -> u32 {
         self.runs.get()
     }
@@ -156,6 +163,11 @@ impl<'a> Context<'a> {
 
     pub fn run(&self, spec: &RunSpec) -> Result<Finished> {
         self.lab.run(spec)
+    }
+
+    /// With stdout and stderr on a terminal. Everything printed is in `stdout`.
+    pub fn run_in_terminal(&self, spec: &RunSpec) -> Result<Finished> {
+        self.lab.run_in_terminal(spec)
     }
 
     /// Starts without waiting, for scenarios that need several processes at once.

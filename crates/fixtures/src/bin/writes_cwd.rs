@@ -11,5 +11,5 @@ fn main() {
         eprintln!("cannot write where.txt: {error}");
         std::process::exit(1);
     }
-    print!("{text}");
+    let _ = std::io::Write::write_all(&mut std::io::stdout(), text.as_bytes());
 }
