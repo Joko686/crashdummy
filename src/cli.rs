@@ -97,6 +97,8 @@ pub struct Cli {
     pub timeout: u64,
 
     /// How many moments to kill the command at
+    ///
+    /// On top come up to three times as many that react to file changes.
     #[arg(long, value_name = "N", default_value_t = 8, value_parser = clap::value_parser!(u32).range(1..=1000))]
     pub kills: u32,
 

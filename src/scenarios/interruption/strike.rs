@@ -15,9 +15,11 @@ use crate::runner::Exit;
 use crate::sandbox::Sandbox;
 use crate::tree::{Entry, Tree};
 
-/// Polling every file of a large output would be slower than the writes to catch. The
-/// runner asks once per millisecond; asking more often did not hit more in experiments.
+/// Polling every file of a large output would be slower than the writes to catch.
 const WATCHED: usize = 48;
+
+/// The time that repeated reactions may take with the usual number of kills.
+const PATIENCE: Duration = Duration::from_secs(6);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Moment {
@@ -144,7 +146,7 @@ fn plan(ctx: &Context) -> Vec<Moment> {
     };
     // Also with `--kill-at`: it is mostly used to reproduce a finding, and the same moment
     // hits something else as soon as the machine is a little slower or faster.
-    moments.extend(reactions(watched(ctx).len()));
+    moments.extend(reactions(watched(ctx).len(), tries(ctx.baseline.duration, options.kills)));
     moments
 }
 
@@ -157,17 +159,22 @@ fn spread(duration: Duration, count: u32) -> Vec<Moment> {
     (0..count).map(moment).map(|at| Moment::At(if coarse { whole_millis(at) } else { at })).collect()
 }
 
-/// The first sign of life, then the first, middle and last output.
-fn reactions(outputs: usize) -> Vec<Moment> {
-    let mut moments = vec![Moment::Stir];
-    match outputs {
-        0 => {}
-        // Reacting is a race, so the only chance gets a second try.
-        1 => moments.extend([Moment::Outputs(1); 2]),
-        2 => moments.extend([Moment::Outputs(1), Moment::Outputs(2)]),
-        n => moments.extend([1, n.div_ceil(2), n].map(Moment::Outputs)),
-    }
-    moments
+/// Reacting to a write is a race that a single try mostly loses: measured on Windows, a
+/// kill hit the empty `Cargo.lock` of cargo in one of three tries, and less often on a busy
+/// machine. Many tries make two tests of the same command agree. Slow commands get fewer.
+fn tries(duration: Duration, kills: u32) -> usize {
+    let wanted = kills.saturating_mul(3);
+    let patience = PATIENCE.mul_f64(f64::from(kills) / 8.0);
+    let affordable = patience.as_secs_f64() / duration.as_secs_f64().max(0.001);
+    wanted.min(affordable as u32).max(3) as usize
+}
+
+/// The first sign of life, then the first, middle and last output in turn.
+fn reactions(outputs: usize, tries: usize) -> Vec<Moment> {
+    let mut targets = vec![1, outputs.div_ceil(2), outputs];
+    targets.dedup();
+    let outputs = targets.into_iter().filter(|_| outputs > 0).map(Moment::Outputs);
+    std::iter::once(Moment::Stir).chain(outputs.collect::<Vec<_>>().into_iter().cycle().take(tries)).collect()
 }
 
 fn whole_millis(duration: Duration) -> Duration {
@@ -258,8 +265,18 @@ mod tests {
 
     #[test]
     fn reactions_cover_first_middle_and_last_output() {
-        assert_eq!(reactions(0), [Moment::Stir]);
-        assert_eq!(reactions(1).len(), 3);
-        assert_eq!(reactions(9)[1..], [1, 5, 9].map(Moment::Outputs));
+        assert_eq!(reactions(0, 5), [Moment::Stir]);
+        assert_eq!(reactions(1, 2)[1..], [1, 1].map(Moment::Outputs));
+        assert_eq!(reactions(2, 3)[1..], [1, 2, 1].map(Moment::Outputs));
+        assert_eq!(reactions(9, 4)[1..], [1, 5, 9, 1].map(Moment::Outputs));
+    }
+
+    #[test]
+    fn slow_commands_are_not_repeated_as_often() {
+        assert_eq!(tries(Duration::from_millis(80), 8), 24);
+        assert_eq!(tries(Duration::from_secs(1), 8), 6);
+        assert_eq!(tries(Duration::from_secs(60), 8), 3);
+        assert_eq!(tries(Duration::from_millis(80), 40), 120);
+        assert_eq!(tries(Duration::ZERO, 1), 3);
     }
 }
