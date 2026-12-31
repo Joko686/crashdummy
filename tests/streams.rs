@@ -148,7 +148,8 @@ fn terminal(dir: &Path, name: &str, args: &[&str], timeout: Duration) -> RunSpec
 #[test]
 fn a_terminal_run_shows_everything_and_reports_the_exit_code() {
     let project = Project::new(&[]);
-    for _ in 0..20 {
+    // macOS once lost the output of one run in a hundred.
+    for _ in 0..150 {
         let run = pty::run(&terminal(&project.dir, "colours", &["always"], Duration::from_secs(30))).unwrap();
         let text = String::from_utf8_lossy(&run.stdout);
         assert!(text.contains("[31m") && text.contains("stdin:false stdout:true"), "{text:?}");
