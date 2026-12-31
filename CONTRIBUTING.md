@@ -1,0 +1,31 @@
+# Contributing
+
+```
+cargo fmt --all
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test
+```
+
+CI runs the same on Linux, macOS and Windows.
+
+## How it fits together
+
+| Module | Job |
+| --- | --- |
+| `engine` | baseline, then every check, then a closing control run |
+| `sandbox` | copies the working directory once, then once more for every run |
+| `runner` | the only place that starts and kills processes |
+| `baseline` | finds out what a normal run looks like, or that there is none |
+| `context` | what a check may use: sandboxes, run settings, comparison with the baseline |
+| `scenarios` | the checks, one module each |
+| `model` | the report; every output format is rendered from it |
+
+## Adding a check
+
+1. Create `src/scenarios/<group>/<name>.rs` with a type that implements `Scenario`, and
+   add it to the list in `src/scenarios/<group>.rs`.
+2. Add a fixture with the defect to `crates/fixtures/src/bin`, and make sure a known-good
+   one passes. A check needs tests for both: false alarms are worse than misses.
+3. A check that is not conclusive on a machine returns `Outcome::skip` with the reason.
+   It never reports a pass for something it did not observe.
+4. Every warning or failure carries a finding with a reproduce command.
