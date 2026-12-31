@@ -1,8 +1,13 @@
-//! `stdout-closed` and `stdin-closed`.
+//! `stdout-closed` and `stdin-closed`, and commands on a terminal.
 
 mod common;
 
+use std::path::Path;
+use std::time::{Duration, Instant};
+
 use common::{Project, fixture};
+use crashdummy::pty;
+use crashdummy::runner::{Env, Exit, Program, RunSpec, Stdin, Stdout};
 use serde_json::Value;
 
 #[track_caller]
@@ -92,4 +97,46 @@ fn with_an_input_file_only_crashes_and_hangs_count() {
     let check = run(&["until-end"]);
     assert_check(&check, "fail", "closed standard input");
     assert!(finding(&check).contains("in time"), "{check:#}");
+}
+
+fn terminal(dir: &Path, name: &str, args: &[&str], timeout: Duration) -> RunSpec {
+    RunSpec {
+        program: Program::Direct { path: fixture(name), args: args.iter().map(Into::into).collect() },
+        dir: dir.to_owned(),
+        env: Env::default(),
+        stdin: Stdin::Null,
+        stdout: Stdout::Capture,
+        kill_after: None,
+        timeout,
+    }
+}
+
+#[test]
+fn a_terminal_run_shows_everything_and_reports_the_exit_code() {
+    let project = Project::new(&[]);
+    for _ in 0..20 {
+        let run = pty::run(&terminal(&project.dir, "colours", &["always"], Duration::from_secs(30))).unwrap();
+        let text = String::from_utf8_lossy(&run.stdout);
+        assert!(text.contains("[31m") && text.contains("stdin:false stdout:true"), "{text:?}");
+        assert_eq!(run.exit, Exit::Code(0));
+    }
+    let run = pty::run(&terminal(&project.dir, "exits_with", &["7"], Duration::from_secs(30))).unwrap();
+    assert_eq!(run.exit, Exit::Code(7));
+    // Windows describes the screen in pieces, so longer text may be interrupted.
+    assert!(String::from_utf8_lossy(&run.stdout).contains("exiting"), "{run:?}");
+}
+
+#[test]
+fn a_terminal_run_ends_with_its_timeout_and_its_children() {
+    let project = Project::new(&[]);
+    let started = Instant::now();
+    let run = pty::run(&terminal(&project.dir, "sleeps", &[], Duration::from_millis(100))).unwrap();
+    assert_eq!(run.exit, Exit::TimedOut);
+    assert!(started.elapsed() < Duration::from_secs(10));
+
+    pty::run(&terminal(&project.dir, "leaves_child", &[], Duration::from_secs(30))).unwrap();
+    let tick = project.dir.join("tick.txt");
+    let first = std::fs::read(&tick).unwrap();
+    std::thread::sleep(Duration::from_millis(60));
+    assert_eq!(first, std::fs::read(&tick).unwrap(), "the child is still running");
 }
