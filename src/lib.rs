@@ -22,6 +22,7 @@ pub mod runner;
 pub mod sandbox;
 pub mod scenario;
 pub mod scenarios;
+mod shorten;
 pub mod tree;
 pub mod ui;
 

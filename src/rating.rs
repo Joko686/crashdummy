@@ -1,6 +1,6 @@
 //! Turns check results into stars.
 
-use crate::model::{CheckReport, Rating, Severity, Verdict};
+use crate::model::{CheckReport, Group, Rating, Severity, Verdict};
 
 /// A program that can lose data gets at most this many stars.
 const CRITICAL_CAP: f32 = 3.0;
@@ -10,22 +10,7 @@ const CRITICAL_CAP: f32 = 3.0;
 /// Returns `None` when every check was skipped.
 pub fn rate(checks: &[CheckReport]) -> Option<Rating> {
     let count = |verdict| checks.iter().filter(|c| c.verdict == verdict).count();
-    let mut earned = 0.0;
-    let mut possible = 0.0;
-    for check in checks {
-        let weight = check.severity.weight();
-        earned += match check.verdict {
-            Verdict::Pass => weight,
-            Verdict::Warn => weight / 2.0,
-            Verdict::Fail => 0.0,
-            Verdict::Skip => continue,
-        };
-        possible += weight;
-    }
-    if possible == 0.0 {
-        return None;
-    }
-    let score = earned / possible;
+    let score = share(checks.iter())?;
     let uncapped = (score * 10.0).floor() / 2.0;
     let critical = checks.iter().any(|c| c.verdict == Verdict::Fail && c.severity == Severity::Critical);
     let capped = critical && uncapped > CRITICAL_CAP;
@@ -40,10 +25,30 @@ pub fn rate(checks: &[CheckReport]) -> Option<Rating> {
     })
 }
 
+/// The same share for one group, or `None` if nothing in it was conclusive.
+pub fn group_score(checks: &[CheckReport], group: Group) -> Option<f32> {
+    share(checks.iter().filter(|c| c.group == group))
+}
+
+fn share<'a>(checks: impl Iterator<Item = &'a CheckReport>) -> Option<f32> {
+    let mut earned = 0.0;
+    let mut possible = 0.0;
+    for check in checks {
+        let weight = check.severity.weight();
+        earned += match check.verdict {
+            Verdict::Pass => weight,
+            Verdict::Warn => weight / 2.0,
+            Verdict::Fail => 0.0,
+            Verdict::Skip => continue,
+        };
+        possible += weight;
+    }
+    (possible > 0.0).then_some(earned / possible)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Group;
 
     fn check(severity: Severity, verdict: Verdict) -> CheckReport {
         CheckReport {
