@@ -115,6 +115,9 @@ pub struct Running {
     done: bool,
 }
 
+/// How long to watch for the right moment without a pause; it keeps one core busy.
+const EAGER: Duration = Duration::from_secs(5);
+
 /// Runs to completion (or to the planned kill, or to the timeout).
 pub fn run(spec: &RunSpec) -> Result<Finished> {
     spawn(spec)?.wait()
@@ -181,12 +184,18 @@ impl Running {
     }
 
     pub fn wait(self) -> Result<Finished> {
-        self.wait_or_kill_when(|_| false)
+        self.watch(None::<fn(Duration) -> bool>)
     }
 
     /// Like [`wait`](Self::wait), and kills the tree as soon as `kill` returns true.
-    /// `kill` gets the time since the start and is asked about once per millisecond.
-    pub fn wait_or_kill_when(mut self, mut kill: impl FnMut(Duration) -> bool) -> Result<Finished> {
+    /// `kill` gets the time since the start. It is asked without a pause during the first
+    /// seconds, because many writes take less than a millisecond, and then once per
+    /// millisecond or less.
+    pub fn wait_or_kill_when(self, kill: impl FnMut(Duration) -> bool) -> Result<Finished> {
+        self.watch(Some(kill))
+    }
+
+    fn watch(mut self, mut kill: Option<impl FnMut(Duration) -> bool>) -> Result<Finished> {
         loop {
             if self.tree.has_exited(&mut self.child)? {
                 let duration = self.elapsed();
@@ -201,13 +210,17 @@ impl Running {
             }
             let elapsed = self.elapsed();
             let planned = self.kill_after.is_some_and(|at| elapsed >= at);
-            if planned || kill(elapsed) {
+            if planned || kill.as_mut().is_some_and(|kill| kill(elapsed)) {
                 self.kill();
                 return Ok(self.finish(Exit::Killed, elapsed));
             }
             if elapsed >= self.timeout {
                 self.kill();
                 return Ok(self.finish(Exit::TimedOut, elapsed));
+            }
+            if kill.is_some() && elapsed < EAGER {
+                std::thread::yield_now();
+                continue;
             }
             let step = Duration::from_millis(if elapsed.as_secs() < 2 { 1 } else { 5 });
             let until_kill = self.kill_after.map_or(step, |at| at.saturating_sub(elapsed));
