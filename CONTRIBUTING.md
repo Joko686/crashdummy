@@ -16,9 +16,12 @@ CI runs the same on Linux, macOS and Windows.
 | `sandbox` | copies the working directory once, then once more for every run |
 | `runner` | the only place that starts and kills processes |
 | `baseline` | finds out what a normal run looks like, or that there is none |
+| `outside` | refuses commands that would reach the original directory |
 | `context` | what a check may use: sandboxes, run settings, comparison with the baseline |
 | `scenarios` | the checks, one module each |
 | `model` | the report; every output format is rendered from it |
+| `ui` | terminal, HTML, SVG and badge; `layout` is shared by terminal and SVG |
+| `pty` | runs a command with its output on a terminal |
 
 ## Adding a check
 

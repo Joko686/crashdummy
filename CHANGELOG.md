@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-## [0.1.0] - Unreleased
+## [0.1.0] - 2026-12-31
 
 First release.
 
@@ -16,6 +16,8 @@ First release.
   five stars. Every warning or failure comes with a command that reproduces it.
 - Runs happen in temporary copies of the current directory, which itself is not changed.
   Network, databases and the home directory are not isolated.
+- Commands that name the original directory are refused, and the repository of a linked git
+  worktree is not copied. `--allow-outside` turns this off.
 - A baseline of normal runs first. A command that fails, hangs or is not deterministic
   is reported as not rated instead of being given stars.
 - A failed critical check limits the rating to three stars. A check that cannot be

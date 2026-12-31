@@ -1,14 +1,160 @@
 # crashdummy
 
-A crash test for any command-line program: it runs your command under bad conditions and
-gives it up to five stars, with a reason and a reproduce command for every failure.
+[![CI](https://github.com/Joko686/crashdummy/actions/workflows/ci.yml/badge.svg)](https://github.com/Joko686/crashdummy/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Joko686/crashdummy)](https://github.com/Joko686/crashdummy/releases/latest)
 
-> Work in progress. The first release is being built.
+**A crash test for any command-line program.** Put `crashdummy --` in front of a command.
+It gets killed halfway, started twice at once, moved to awkward paths and robbed of its
+environment. You get up to five stars, and a reason with a reproduce command for every
+failure. No configuration, no test code.
 
-**Your command really runs, many times, and gets killed on purpose.** It works in temporary
-copies of the current directory, but everything else is real: network, databases, your home
-directory. Do not use it on deploy scripts or anything else with outside effects.
+![crashdummy rates a small Python script with 3 of 5 stars, because it leaves a torn file when killed](docs/report.svg)
+
+The script above is [a few ordinary lines of Python](docs/example/convert.py). It opens
+`readings.json` and writes into it, so anyone who stops it at the wrong moment keeps half
+a file. [Writing to a second file and renaming it](docs/example/convert_safe.py), and
+reporting errors instead of crashing, brings it to five stars.
+
+> [!WARNING]
+> **Your command really runs, well over 50 times, and gets killed on purpose.** It runs in
+> temporary copies of the current directory, but everything else is real: network,
+> databases, your home directory. Do not use it on deploy scripts or on anything else with
+> effects outside its directory.
+
+## Install
+
+Download a binary for Windows, Linux or macOS from the
+[latest release](https://github.com/Joko686/crashdummy/releases/latest) ([which file, and
+how to check it](docs/install.md)), or build it with Rust 1.88 or newer:
+
+```
+cargo install --git https://github.com/Joko686/crashdummy crashdummy
+```
+
+The macOS and Windows binaries are not signed, so the system may ask before the first start.
+
+## Use
+
+```
+crashdummy -- python convert.py
+crashdummy --exclude node_modules -- npm run build
+crashdummy --only kill-torn,kill-recover -- python convert.py
+crashdummy --verify "python check.py" -- python convert.py
+```
+
+crashdummy first runs the command normally, three times, to learn what a correct result is:
+exit code, files and printed output. Every check then compares with that. If the files differ
+between normal runs, for example because of a time stamp, crashdummy says which file it is
+and gives no rating. `--ignore <file>` leaves the file out, `--verify <command>` lets a
+command of yours decide what is correct. Output that always differs is not compared.
+
+Something fails? Every finding ends with a line like this, which runs just that part again:
+
+```
+$ crashdummy --only kill-torn --kill-at 48,49,50,52,57 -- git init
+```
+
+## Checks
+
+| Check | Weight | What happens | What should happen |
+| --- | --- | --- | --- |
+| `kill-torn` | critical | killed at many moments, among them right after a file changed | every file is old, complete or absent, never cut off |
+| `kill-recover` | critical | killed, then run again in the same directory | the second run ends normally |
+| `run-twice` | major | run again after a normal run | succeeds and changes nothing |
+| `double-start` | major | two instances at the same time | both succeed, or one refuses with a message |
+| `path-spaces` | major | directory with spaces and parentheses | same result |
+| `path-unicode` | major | directory with umlauts and Chinese text | same result |
+| `path-long` | minor | long but legal path | same result |
+| `read-only` | major | no permission to write to the directory | works, or says why it cannot |
+| `locale` | minor | C, German and Turkish locale variables | does not fail |
+| `timezone` | minor | `TZ` far ahead of and behind UTC | does not fail |
+| `no-home` | major | no `HOME`, `USERPROFILE` and `XDG_*` | works, or at least says what it lacks (half the points) |
+| `min-env` | minor | only `PATH`, temp and system variables | works, or at least says what it lacks (half the points) |
+| `stdout-closed` | major | the reader of stdout leaves, as with `head` | ends without a crash or hang |
+| `stdin-closed` | minor | no standard input | works, or says why it cannot |
+| `no-tty` | minor | output goes to a pipe | no colour or cursor codes in it |
+| `no-color` | minor | `NO_COLOR` is set | the colour is gone |
+
+A check that cannot be decided on your machine is **skipped, with the reason**, and does not
+count. It is never shown as passed.
+
+**Stars:** critical checks count three times, major ones twice, minor ones once. A warning
+counts half. The share of points becomes stars, rounded down to half ones. A failed critical
+check allows at most three stars, because such a program can lose data.
+
+## Reports
+
+```
+crashdummy --html report.html --svg report.svg --badge crash-test.svg -- ./build.sh
+```
+
+| Option | Output |
+| --- | --- |
+| `--html` | one web page without scripts or requests, light and dark |
+| `--svg` | the terminal report as an image, like the one above |
+| `--badge` | a badge for your README: ![crash test: 5.0 of 5 stars](docs/badge.svg) |
+| `--json` | the whole report on stdout |
+
+In CI, use the exit code. `--min-stars 4` makes a lower rating fail, whatever the findings.
+
+| Code | Meaning |
+| --- | --- |
+| 0 | rated, no failed check (with `--min-stars`: enough stars) |
+| 1 | at least one failed check (with `--min-stars`: too few stars) |
+| 2 | wrong usage, or crashdummy itself could not run |
+| 3 | not rated: the command fails, hangs or is not deterministic in normal runs, or no check could be decided |
+| 130 | interrupted |
+
+## Programs you know
+
+Results on Windows 11, from six test runs each:
+
+| Command | Stars | What happened |
+| --- | --- | --- |
+| `cargo generate-lockfile --offline` (1.99.0) | 5.0 five times, 3.0 once | in one of the runs, a kill left an empty `Cargo.lock` |
+| `git init` (2.51.0) | 3.0 every time | a kill can leave an empty or cut off file in `.git`, which the next `git init` does not always repair |
+| `npm pkg set version=2.0.0` (11.17.0) | 3.0 every time | a kill at the wrong moment leaves an empty `package.json`, which the next run cannot read |
+| `git add b` | not rated | `.git/index` differs between normal runs, so `--ignore` or `--verify` is needed |
+
+These are moments of about a millisecond, and all three are fine programs. The point is that
+writing a file safely is easy to forget, everywhere.
+
+## Limits
+
+- **It samples.** Five stars mean that nothing went wrong in these runs, not that nothing
+  can. A file that is written in under a millisecond is caught in the act only by luck, so
+  two tests of the same command can disagree, as with cargo above. Use `--kills` for more
+  attempts.
+- A kill ends the process, not the computer. What a power cut does to data that was not
+  yet flushed to disk is not tested, and neither is a full disk.
+- In a linked git worktree, the `.git` file is not copied, because it leads to the real
+  repository. The command then sees no repository at all.
+- On Unix, a child process that starts its own session survives the kill, as it would in
+  real life.
+- Locale and time zone are changed through environment variables. Most Windows programs use
+  the system settings and never notice.
+- `read-only` stops new files from being created. Files that are there can still be changed.
+- The current directory is copied for every run. Leave out large directories that the
+  command does not need with `--exclude`; more than 500 MB needs `--max-copy-mb`.
+
+## Other tools
+
+| Tool | Use it to |
+| --- | --- |
+| [bats](https://github.com/bats-core/bats-core), [trycmd](https://github.com/assert-rs/trycmd) | check that a program gives the output *you* describe |
+| [nebula-cli-chaos](https://github.com/sagar0163/nebula-cli-chaos) | run chaos experiments from the command line, each described in YAML |
+| [Toxiproxy](https://github.com/Shopify/toxiproxy), [Pumba](https://github.com/alexei-led/pumba) | disturb the network or containers of a service |
+| [strace](https://strace.io) with `-e inject` | make chosen system calls fail on Linux |
+
+crashdummy needs no description of the program and no setup, and in exchange tests only what
+can be judged without knowing the program.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). False alarms are the bugs that matter most: if a
+finding is wrong, please [open an issue](https://github.com/Joko686/crashdummy/issues) with
+the output of `--json`.
 
 ## License
 
-MIT
+[MIT](LICENSE)
