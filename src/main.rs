@@ -3,9 +3,13 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use crashdummy::cli::{Cli, exit};
-use crashdummy::engine::{self, Observer, Silent};
+use crashdummy::engine::{self, Silent};
 use crashdummy::model::{Report, Verdict};
-use crashdummy::{Error, interrupt, scenarios, ui};
+use crashdummy::scenario::Scenario;
+use crashdummy::ui::layout;
+use crashdummy::ui::progress::Progress;
+use crashdummy::ui::terminal::{self, Style};
+use crashdummy::{Error, interrupt, scenarios};
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -25,21 +29,32 @@ fn main() -> ExitCode {
 
 fn run(cli: &Cli) -> crashdummy::Result<u8> {
     let scenarios = scenarios::all();
+    let style = Style::detect(cli.color, cli.ascii);
     if cli.list {
-        print(&ui::list(&scenarios))?;
+        print(&terminal::render(&layout::list(&scenarios, terminal::shape()), style))?;
         return Ok(exit::OK);
     }
-    let progress = ui::Progress;
-    let observer: &dyn Observer = if io::stderr().is_terminal() { &progress } else { &Silent };
-    let report = engine::run(&cli.options(), &scenarios, observer)?;
+    let report = test(cli, &scenarios)?;
     if cli.json {
         let json = serde_json::to_string_pretty(&report)
             .map_err(|e| Error::msg(format!("cannot write the report as JSON: {e}")))?;
         print(&(json + "\n"))?;
     } else {
-        print(&ui::report(&report))?;
+        print(&terminal::render(&layout::report(&report, terminal::shape()), style))?;
     }
     Ok(exit_code(&report, cli.min_stars))
+}
+
+fn test(cli: &Cli, scenarios: &[&dyn Scenario]) -> crashdummy::Result<Report> {
+    if !io::stderr().is_terminal() {
+        return engine::run(&cli.options(), scenarios, &Silent);
+    }
+    let _ = writeln!(
+        io::stderr(),
+        "Your command now runs many times in temporary copies of this directory and gets killed on purpose.\n\
+         Anything it does outside that directory is real. Ctrl-C stops the test.\n"
+    );
+    engine::run(&cli.options(), scenarios, &Progress::start())
 }
 
 fn exit_code(report: &Report, min_stars: Option<f32>) -> u8 {

@@ -7,6 +7,7 @@ use std::time::Duration;
 use clap::Parser;
 
 use crate::options::Options;
+use crate::ui::terminal::Color;
 
 /// Exit codes, also listed in `--help` and the README.
 pub mod exit {
@@ -18,8 +19,8 @@ pub mod exit {
 }
 
 const WARNING: &str = "\
-Your command really runs, about 50 times, and gets killed on purpose. It runs in
-temporary copies of the current directory, but everything else is real: network,
+Your command really runs, well over 50 times, and gets killed on purpose. It runs
+in temporary copies of the current directory, but everything else is real: network,
 databases, your home directory. Do not use it on deploy scripts or on anything
 else with effects outside its directory.";
 
@@ -110,6 +111,14 @@ pub struct Cli {
     /// Print the report as JSON
     #[arg(long)]
     pub json: bool,
+
+    /// When to use colour
+    #[arg(long, value_enum, value_name = "WHEN", default_value_t)]
+    pub color: Color,
+
+    /// Draw stars and bars with ASCII characters
+    #[arg(long)]
+    pub ascii: bool,
 
     /// Keep the temporary directories and print where they are
     #[arg(long)]

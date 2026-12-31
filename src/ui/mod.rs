@@ -1,55 +1,121 @@
-//! Renders the report. Plain text for now; the full terminal view, HTML, SVG and badge
-//! are built on top of the same [`Report`].
+//! Everything the user sees. [`layout`] turns a [`Report`] into lines of styled spans,
+//! which [`terminal`] prints.
+//!
+//! Text that comes from the tested command is untrusted. It passes [`text::clean`]
+//! before it is laid out.
 
-use std::fmt::Write as _;
-use std::io::Write as _;
+pub mod layout;
+pub mod progress;
+pub mod terminal;
+pub mod text;
 
-use crate::engine::Observer;
-use crate::model::{Report, Verdict};
-use crate::scenario::{Info, Scenario};
+use crate::model::Report;
 
-/// Progress on stderr, used only when stderr is a terminal.
-pub struct Progress;
+/// `14 passed, 1 warning, 2 failed, 1 skipped`, without the parts that are zero.
+pub(crate) fn counts(report: &Report) -> String {
+    use crate::model::Verdict;
+    let count = |verdict| report.checks.iter().filter(|c| c.verdict == verdict).count();
+    let warnings = count(Verdict::Warn);
+    [
+        (count(Verdict::Pass), "passed"),
+        (warnings, if warnings == 1 { "warning" } else { "warnings" }),
+        (count(Verdict::Fail), "failed"),
+        (count(Verdict::Skip), "skipped"),
+    ]
+    .into_iter()
+    .filter(|(number, _)| *number > 0)
+    .map(|(number, word)| format!("{number} {word}"))
+    .collect::<Vec<_>>()
+    .join(", ")
+}
 
-impl Observer for Progress {
-    fn check_started(&self, info: &Info, number: usize, total: usize) {
-        let _ = writeln!(std::io::stderr(), "[{number}/{total}] {}", info.title);
+/// `936 ms, exit code 0, changes 1 file`
+pub(crate) fn baseline(report: &Report) -> String {
+    let baseline = &report.baseline;
+    let mut parts = vec![duration(baseline.duration_ms)];
+    if let Some(code) = baseline.exit_code {
+        parts.push(format!("exit code {code}"));
+    }
+    parts.push(match baseline.writes {
+        0 => "changes no files".to_owned(),
+        1 => "changes 1 file".to_owned(),
+        n => format!("changes {n} files"),
+    });
+    parts.join(", ")
+}
+
+/// `936 ms`, `12.4 s`, `3 min 20 s`
+pub(crate) fn duration(millis: u64) -> String {
+    match millis {
+        0..1000 => format!("{millis} ms"),
+        1000..60_000 => format!("{:.1} s", millis as f64 / 1000.0),
+        _ => format!("{} min {} s", millis / 60_000, millis % 60_000 / 1000),
     }
 }
 
-pub fn list(scenarios: &[&dyn Scenario]) -> String {
-    let mut out = String::new();
-    for info in scenarios.iter().map(|s| s.info()) {
-        let _ = writeln!(out, "{:<14} {:<9} {}", info.id, info.severity.label(), info.about);
-    }
-    out
-}
+#[cfg(test)]
+pub(crate) mod sample {
+    //! A hand-built report for the tests of all renderers.
 
-pub fn report(report: &Report) -> String {
-    let mut out = String::new();
-    for check in &report.checks {
-        let _ = writeln!(out, "{}  {:<28}  {}", check.verdict.label(), check.title, check.summary);
-        if check.verdict != Verdict::Skip {
-            for finding in &check.findings {
-                let _ = writeln!(out, "      {}", finding.summary);
-                for detail in &finding.details {
-                    let _ = writeln!(out, "        {detail}");
-                }
-                let _ = writeln!(out, "      $ {}", finding.reproduce);
-            }
+    use crate::model::*;
+    use crate::rating::rate;
+
+    pub fn check(id: &'static str, group: Group, severity: Severity, verdict: Verdict) -> CheckReport {
+        let finding = Finding {
+            summary: "killed after 993 ms: package.json is empty instead of 49 bytes long".into(),
+            details: vec!["seen in 1 of 10 kills".into()],
+            reproduce: format!("crashdummy --only {id} -- tool \"a & b\""),
+        };
+        let bad = matches!(verdict, Verdict::Warn | Verdict::Fail);
+        CheckReport {
+            id,
+            title: "Killed: no torn files",
+            group,
+            severity,
+            verdict,
+            summary: "killed 10 times, and this is a summary that is long enough to need more than one line"
+                .into(),
+            findings: if bad { vec![finding] } else { Vec::new() },
+            runs: 10,
+            duration_ms: 1234,
         }
     }
-    match (&report.rating, &report.baseline.problem) {
-        (Some(rating), _) => {
-            let _ = writeln!(out, "{:.1} of 5 stars", rating.stars);
+
+    pub fn report() -> Report {
+        let checks = vec![
+            check("kill-torn", Group::Interruption, Severity::Critical, Verdict::Fail),
+            check("run-twice", Group::Repetition, Severity::Major, Verdict::Pass),
+            check("path-spaces", Group::Paths, Severity::Major, Verdict::Pass),
+            check("path-unicode", Group::Paths, Severity::Major, Verdict::Warn),
+            check("read-only", Group::Paths, Severity::Major, Verdict::Skip),
+            check("locale", Group::Environment, Severity::Minor, Verdict::Pass),
+        ];
+        Report {
+            schema: SCHEMA,
+            version: "0.0.0",
+            command: vec!["tool".into(), "<script>alert(1)</script>".into(), "\u{1b}[31mred".into()],
+            platform: "test-x86_64".into(),
+            baseline: BaselineReport {
+                runs: 3,
+                duration_ms: 936,
+                exit_code: Some(0),
+                writes: 1,
+                stdout_stable: true,
+                problem: None,
+            },
+            rating: rate(&checks),
+            checks,
+            notes: vec!["a note".into()],
+            runs: 61,
+            duration_ms: 61_000,
         }
-        (None, Some(problem)) => {
-            let _ = writeln!(out, "not rated: {problem}");
-        }
-        (None, None) => out.push_str("not rated\n"),
     }
-    for note in &report.notes {
-        let _ = writeln!(out, "note: {note}");
+
+    pub fn unrated() -> Report {
+        let mut report = report();
+        report.checks.clear();
+        report.rating = None;
+        report.baseline.problem = Some("a normal run exited with code 7, expected code 0".into());
+        report
     }
-    out
 }
