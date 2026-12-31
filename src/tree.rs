@@ -152,6 +152,7 @@ impl Diff {
     /// One line per difference, the worst first.
     pub fn lines(&self) -> Vec<String> {
         let changed = self.changed.iter().map(|(path, change)| match change {
+            Change::Truncated { have: 0, want } => format!("{path}: empty instead of {want} bytes long"),
             Change::Truncated { have, want } => format!("{path}: cut off after {have} of {want} bytes"),
             Change::Content { have, want } if have == want => {
                 format!("{path}: different content, same size ({have} bytes)")
@@ -252,4 +253,51 @@ fn is_prefix(part: &Path, part_norm: &Normaliser, whole: &Path, whole_norm: &Nor
         return false;
     };
     whole_norm.apply(&whole).starts_with(&part_norm.apply(&part))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn differences_are_told_worst_first() {
+        let diff = Diff {
+            missing: vec!["b".into()],
+            extra: vec!["c".into()],
+            changed: vec![
+                ("a".into(), Change::Truncated { have: 0, want: 9 }),
+                ("d".into(), Change::Truncated { have: 4, want: 9 }),
+            ],
+        };
+        assert_eq!(
+            diff.lines(),
+            [
+                "a: empty instead of 9 bytes long",
+                "d: cut off after 4 of 9 bytes",
+                "b: missing",
+                "c: left over"
+            ]
+        );
+        assert_eq!(diff.headline().unwrap(), "a: empty instead of 9 bytes long (+3 more)");
+        assert_eq!(Diff::default().headline(), None);
+    }
+
+    #[test]
+    fn every_spelling_of_the_sandbox_path_is_normalised() {
+        let outer = PathBuf::from(if cfg!(windows) { r"C:\t\t0001" } else { "/t/t0001" });
+        let sandbox = Sandbox { work: outer.join("w").join("x"), tmp: outer.join("tmp"), outer };
+        let native = sandbox.work.join("a").display().to_string();
+        let normaliser = Normaliser::new(&sandbox);
+        let mut spellings = vec![native.clone()];
+        if cfg!(windows) {
+            spellings.push(native.replace('\\', "/"));
+            spellings.push(native.replace('\\', r"\\"));
+            spellings.push("/c/t/t0001/w/x/a".to_owned());
+        }
+        for spelling in spellings {
+            let text = String::from_utf8(normaliser.apply(format!("in {spelling}!").as_bytes())).unwrap();
+            assert!(text.starts_with("in <sandbox>") && text.ends_with("a!"), "{spelling}: {text}");
+        }
+        assert_eq!(normaliser.apply(b"/unrelated C:\\x"), b"/unrelated C:\\x");
+    }
 }
