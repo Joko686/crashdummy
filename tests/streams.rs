@@ -1,4 +1,4 @@
-//! `stdout-closed` and `stdin-closed`, and commands on a terminal.
+//! `stdout-closed`, `stdin-closed`, `no-tty` and `no-color`, and the terminal they use.
 
 mod common;
 
@@ -28,9 +28,10 @@ fn finding(check: &Value) -> String {
 #[test]
 fn a_good_command_fails_nothing() {
     let project = Project::with_input();
-    for id in ["stdout-closed", "stdin-closed"] {
+    for id in ["stdout-closed", "stdin-closed", "no-tty"] {
         assert_check(&project.check(id, "good_atomic", &[]), "pass", "");
     }
+    assert_check(&project.check("no-color", "good_atomic", &[]), "skip", "never uses colour");
 }
 
 #[test]
@@ -64,8 +65,9 @@ fn success_without_the_files_is_a_failure() {
 
 #[test]
 fn without_output_there_is_nothing_to_test() {
-    let check = Project::new(&[]).check("stdout-closed", "quick", &[]);
-    assert_check(&check, "skip", "prints nothing");
+    let project = Project::new(&[]);
+    assert_check(&project.check("stdout-closed", "quick", &[]), "skip", "prints nothing");
+    assert_check(&project.check("no-tty", "quick", &[]), "skip", "prints nothing");
 }
 
 #[test]
@@ -97,6 +99,38 @@ fn with_an_input_file_only_crashes_and_hangs_count() {
     let check = run(&["until-end"]);
     assert_check(&check, "fail", "closed standard input");
     assert!(finding(&check).contains("in time"), "{check:#}");
+}
+
+#[test]
+fn colour_in_a_pipe_is_a_warning_and_ignores_no_color() {
+    let project = Project::new(&[]);
+    let check = project.check("no-tty", "colours", &["always"]);
+    assert_check(&check, "warn", "escape codes");
+    assert!(finding(&check).contains(r"stdout: \\e[31mred\\e[0m"), "{check:#}");
+    let check = project.check("no-color", "colours", &["always"]);
+    assert_check(&check, "fail", "NO_COLOR");
+    assert!(finding(&check).contains("in a pipe"), "{check:#}");
+}
+
+#[test]
+fn colour_on_a_terminal_follows_no_color_or_not() {
+    let project = Project::new(&[]);
+    for mode in ["polite", "stubborn", "never"] {
+        assert_check(&project.check("no-tty", "colours", &[mode]), "pass", "no escape codes");
+    }
+    assert_check(&project.check("no-color", "colours", &["polite"]), "pass", "on a terminal");
+    assert_check(&project.check("no-color", "colours", &["never"]), "skip", "never uses colour");
+    let check = project.check("no-color", "colours", &["stubborn"]);
+    assert_check(&check, "fail", "NO_COLOR");
+    assert!(finding(&check).contains("on a terminal"), "{check:#}");
+}
+
+#[test]
+fn an_explicit_colour_option_is_the_users_choice() {
+    let project = Project::new(&[]);
+    for id in ["no-tty", "no-color"] {
+        assert_check(&project.check(id, "colours", &["always", "--color=always"]), "skip", "command line");
+    }
 }
 
 fn terminal(dir: &Path, name: &str, args: &[&str], timeout: Duration) -> RunSpec {
