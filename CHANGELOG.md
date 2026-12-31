@@ -1,0 +1,47 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - Unreleased
+
+First release.
+
+### Added
+
+- `crashdummy -- <command>` runs a command under bad conditions and rates it with up to
+  five stars. Every warning or failure comes with a command that reproduces it.
+- Runs happen in temporary copies of the current directory, which itself is not changed.
+  Network, databases and the home directory are not isolated.
+- A baseline of normal runs first. A command that fails, hangs or is not deterministic
+  is reported as not rated instead of being given stars.
+- A failed critical check limits the rating to three stars. A check that cannot be
+  decided on a machine is skipped, with the reason, and does not count.
+
+#### Checks
+
+- Interruption: `kill-torn` (no half-written files after being killed) and
+  `kill-recover` (the next run still works).
+- Repetition: `run-twice` and `double-start` (two instances at once).
+- Paths: `path-spaces`, `path-unicode`, `path-long` and `read-only`.
+- Environment: `locale`, `timezone`, `no-home` and `min-env`.
+- Streams: `stdout-closed`, `stdin-closed`, `no-tty` and `no-color`.
+
+#### Options and output
+
+- `--list`, `--only` and `--skip` to see and choose checks.
+- `--verify <command>` to say what a correct result is, `--ignore` for files that do not
+  matter, `--exclude` for files that need not be copied.
+- `--dir`, `--stdin`, `--expect-exit`, `--timeout`, `--kills`, `--kill-at`, `--keep`,
+  `--max-copy-mb` and `--allow-outside`.
+- A report in the terminal, as JSON (`--json`), as an HTML page, as an SVG image and as
+  a badge.
+- `--min-stars` for use in CI. Exit codes: 0 passed, 1 findings or too few stars,
+  2 wrong usage, 3 not rated, 130 interrupted.
+- Binaries for Windows, Linux (static) and macOS, each for x86-64 and ARM64.
+
+[Unreleased]: https://github.com/Joko686/crashdummy/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/Joko686/crashdummy/releases/tag/v0.1.0
