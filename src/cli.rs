@@ -19,7 +19,7 @@ pub mod exit {
 }
 
 const WARNING: &str = "\
-Your command really runs, well over 50 times, and gets killed on purpose. It runs
+Your command really runs, often about 100 times, and gets killed on purpose. It runs
 in temporary copies of the current directory, but everything else is real: network,
 databases, your home directory. Do not use it on deploy scripts or on anything
 else with effects outside its directory.";

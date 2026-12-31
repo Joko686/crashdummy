@@ -16,7 +16,7 @@ a file. [Writing to a second file and renaming it](docs/example/convert_safe.py)
 reporting errors instead of crashing, brings it to five stars.
 
 > [!WARNING]
-> **Your command really runs, well over 50 times, and gets killed on purpose.** It runs in
+> **Your command really runs, often about 100 times, and gets killed on purpose.** It runs in
 > temporary copies of the current directory, but everything else is real: network,
 > databases, your home directory. Do not use it on deploy scripts or on anything else with
 > effects outside its directory.
@@ -105,13 +105,28 @@ In CI, use the exit code. `--min-stars 4` makes a lower rating fail, whatever th
 | 3 | not rated: the command fails, hangs or is not deterministic in normal runs, or no check could be decided |
 | 130 | interrupted |
 
+**Can a rating change without a change of the program?** Yes, because of the two kill
+checks. To find a torn file, a kill has to hit a write that often lasts less than a
+millisecond. crashdummy watches the files and kills up to 24 times right after a write
+begins, so such a defect usually shows up, but not always. The report only errs in one
+direction: a torn file in it really was there. So if CI turns red once,
+
+- do not just run it again, but use the reproduce command from the report,
+- if a pull request should never fail by chance, leave these checks to a nightly job
+  with more attempts:
+
+```
+crashdummy --skip kill-torn,kill-recover -- ./build.sh
+crashdummy --only kill-torn,kill-recover --kills 40 -- ./build.sh
+```
+
 ## Programs you know
 
 Results on Windows 11, from six test runs each:
 
 | Command | Stars | What happened |
 | --- | --- | --- |
-| `cargo generate-lockfile --offline` (1.99.0) | 5.0 five times, 3.0 once | in one of the runs, a kill left an empty `Cargo.lock` |
+| `cargo generate-lockfile --offline` (1.99.0) | 3.0 every time | a kill can leave an empty `Cargo.lock` |
 | `git init` (2.51.0) | 3.0 every time | a kill can leave an empty or cut off file in `.git`, which the next `git init` does not always repair |
 | `npm pkg set version=2.0.0` (11.17.0) | 3.0 every time | a kill at the wrong moment leaves an empty `package.json`, which the next run cannot read |
 | `git add b` | not rated | `.git/index` differs between normal runs, so `--ignore` or `--verify` is needed |
@@ -122,9 +137,8 @@ writing a file safely is easy to forget, everywhere.
 ## Limits
 
 - **It samples.** Five stars mean that nothing went wrong in these runs, not that nothing
-  can. A file that is written in under a millisecond is caught in the act only by luck, so
-  two tests of the same command can disagree, as with cargo above. Use `--kills` for more
-  attempts.
+  can. Very short writes are caught in the act only with some luck, see
+  [above](#reports). Use `--kills` for more attempts.
 - A kill ends the process, not the computer. What a power cut does to data that was not
   yet flushed to disk is not tested, and neither is a full disk.
 - In a linked git worktree, the `.git` file is not copied, because it leads to the real
