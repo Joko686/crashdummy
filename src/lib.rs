@@ -8,6 +8,9 @@ pub mod error;
 pub mod glob;
 pub mod interrupt;
 pub mod quote;
+pub mod resolve;
 pub mod runner;
+pub mod sandbox;
+pub mod tree;
 
 pub use error::{Error, Result};
