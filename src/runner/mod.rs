@@ -149,7 +149,8 @@ pub fn spawn(spec: &RunSpec) -> Result<Running> {
         .map_err(|e| Error::msg(format!("cannot start {}: {e}", describe(&spec.program))))?;
     let started = Instant::now();
     drop(child.stdin.take() as Option<ChildStdin>);
-    let stdout: Option<ChildStdout> = child.stdout.take();
+    // Closed here and not by the reading thread, which may start later than the command.
+    let stdout: Option<ChildStdout> = child.stdout.take().filter(|_| spec.stdout != Stdout::CloseAfter(0));
     let stderr: Option<ChildStderr> = child.stderr.take();
     let stop_after = match spec.stdout {
         Stdout::Capture => None,
