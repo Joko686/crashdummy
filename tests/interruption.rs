@@ -131,8 +131,9 @@ fn a_wrong_continuation_is_a_failure() {
 #[test]
 fn a_run_that_ends_before_the_kill_is_never_a_pass() {
     for id in ["kill-torn", "kill-recover"] {
+        // Without any file activity there is nothing to react to either.
         let options = ["--only", id, "--kill-at", "60000"];
-        let check = check_with(&Project::new(&[]), &options, "quick");
+        let check = check_with(&Project::new(&[]), &options, "exits_with");
         assert_eq!(check["verdict"], "skip", "{check:#}");
         assert!(check["summary"].as_str().unwrap().contains(" ms"), "{check:#}");
         let check = Project::new(&[]).check(id, "quick", &[]);

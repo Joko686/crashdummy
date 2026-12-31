@@ -126,20 +126,24 @@ impl Strike {
         self.elapsed.as_millis() as u64
     }
 
-    /// A line for the details if the reproduce command may need several tries.
+    /// A line for the details if the kill was not planned for this moment.
     pub fn caution(&self) -> Option<String> {
         self.reaction.then(|| {
-            "killed right after a file changed; a rerun at a fixed time may miss that moment".to_owned()
+            "killed right after a file changed; that depends on timing, a rerun may need more than one try"
+                .to_owned()
         })
     }
 }
 
 fn plan(ctx: &Context) -> Vec<Moment> {
     let options = ctx.options();
-    if !options.kill_at.is_empty() {
-        return options.kill_at.iter().copied().map(Moment::At).collect();
-    }
-    let mut moments = spread(ctx.baseline.duration, options.kills);
+    let mut moments = if options.kill_at.is_empty() {
+        spread(ctx.baseline.duration, options.kills)
+    } else {
+        options.kill_at.iter().copied().map(Moment::At).collect()
+    };
+    // Also with `--kill-at`: it is mostly used to reproduce a finding, and the same moment
+    // hits something else as soon as the machine is a little slower or faster.
     moments.extend(reactions(watched(ctx).len()));
     moments
 }
