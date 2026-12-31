@@ -17,7 +17,7 @@ use crate::quote;
 use crate::resolve::resolve_program;
 use crate::runner::{self, Env, Exit, Finished, Program, RunSpec, Running, Stdin, Stdout};
 use crate::sandbox::{Sandbox, Workspace};
-use crate::tree::{Diff, Tree};
+use crate::tree::{Diff, Normaliser, Tree};
 
 /// Starts runs under the user's options. Exists before the baseline does.
 #[derive(Debug)]
@@ -213,6 +213,35 @@ impl<'a> Context<'a> {
             diff: self.diff(sandbox)?,
             verify: self.verify(sandbox)?,
         })
+    }
+
+    /// The first line of stdout that is not as in normal runs. Nothing if normal runs do
+    /// not agree about it, or if `--verify` decides what is correct.
+    pub fn stdout_change(&self, sandbox: &Sandbox, run: &Finished) -> Option<String> {
+        let want = self.baseline.stdout.as_ref()?;
+        if self.options().verify.is_some() || run.stdout.len() >= runner::CAPTURE_LIMIT {
+            return None;
+        }
+        let have = Normaliser::new(sandbox).apply(&run.stdout);
+        if have == *want {
+            return None;
+        }
+        let (have, want) = (String::from_utf8_lossy(&have), String::from_utf8_lossy(want));
+        let (mut have, mut want) = (have.lines(), want.lines());
+        for number in 1.. {
+            let (found, expected) = (have.next(), want.next());
+            if found == expected && found.is_some() {
+                continue;
+            }
+            let shown = |line: Option<&str>| {
+                line.map_or("nothing".to_owned(), |line| format!("\"{}\"", crash::printable(line, 60)))
+            };
+            return Some(match (found, expected) {
+                (None, None) => "stdout ends differently".to_owned(),
+                _ => format!("stdout line {number}: {} instead of {}", shown(found), shown(expected)),
+            });
+        }
+        None
     }
 
     /// `crashdummy --only <id> <extra> <the user's options> -- <command>`

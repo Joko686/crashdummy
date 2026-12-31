@@ -29,7 +29,8 @@ Exit codes:
   0    rated, no failed check (with --min-stars: enough stars)
   1    at least one failed check (with --min-stars: too few stars)
   2    wrong usage, or crashdummy itself could not run
-  3    not rated: the command fails, hangs or is not deterministic in normal runs
+  3    not rated: the command fails, hangs or is not deterministic in normal runs,
+       or no check could be decided
   130  interrupted
 
 Examples:

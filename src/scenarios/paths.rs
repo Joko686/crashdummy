@@ -5,9 +5,11 @@ mod long;
 mod moved;
 mod read_only;
 
-use crate::context::Judgement;
+use crate::context::{Context, Judgement};
+use crate::error::Result;
 use crate::model::Verdict;
 use crate::runner::Finished;
+use crate::sandbox::Sandbox;
 use crate::scenario::Scenario;
 use crate::tree::Change;
 
@@ -26,6 +28,21 @@ pub(super) fn compare(judgement: &Judgement) -> Verdict {
     } else {
         Verdict::Warn
     }
+}
+
+/// What is different about stdout, if a second run under the same conditions agrees. A
+/// single one proves little, as the output may contain times.
+pub(super) fn confirmed_output(
+    ctx: &Context,
+    sandbox: &Sandbox,
+    run: &Finished,
+    again: impl FnOnce() -> Result<(Sandbox, Finished)>,
+) -> Result<Option<String>> {
+    let Some(change) = ctx.stdout_change(sandbox, run) else { return Ok(None) };
+    let (sandbox, run) = again()?;
+    let second = ctx.stdout_change(&sandbox, &run);
+    ctx.discard(&sandbox);
+    Ok(second.filter(|second| *second == change))
 }
 
 /// The first differences and the end of stderr, for a finding.
