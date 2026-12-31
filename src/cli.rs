@@ -97,7 +97,9 @@ pub struct Cli {
     #[arg(long, value_name = "N", default_value_t = 8, value_parser = clap::value_parser!(u32).range(1..=1000))]
     pub kills: u32,
 
-    /// Kill at exactly these moments instead, in milliseconds (comma-separated)
+    /// Kill at these moments instead of evenly spread ones, in milliseconds (comma-separated)
+    ///
+    /// The kills that react to file changes still happen.
     #[arg(long, value_name = "MS", value_delimiter = ',', value_parser = clap::value_parser!(u64).range(0..=86_400_000))]
     pub kill_at: Vec<u64>,
 
