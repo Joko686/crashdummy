@@ -1,7 +1,6 @@
 //! One line on stderr that shows what is going on. Only used on a terminal.
 
 use std::io::{self, Write};
-use std::path::Path;
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -55,7 +54,7 @@ impl Progress {
 }
 
 impl Observer for Progress {
-    fn started(&self, _command: &[String], _workspace: &Path) {
+    fn started(&self, _command: &[String], _total: usize) {
         self.show("normal runs, to know what to expect".to_owned());
     }
 

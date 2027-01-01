@@ -30,6 +30,9 @@ pub fn prepare(command: &mut Command, close_stdin: bool) {
             if libc::setsid() == -1 {
                 return Err(io::Error::last_os_error());
             }
+            // Nobody could stop the command any more if crashdummy itself is killed.
+            #[cfg(target_os = "linux")]
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
             if close_stdin {
                 libc::close(0);
             }

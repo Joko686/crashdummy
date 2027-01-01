@@ -2,10 +2,11 @@ use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
 
 use clap::Parser;
-use crashdummy::cli::{Cli, exit};
+use crashdummy::cli::{Cli, ProgressFormat, exit};
 use crashdummy::engine::{self, Silent};
 use crashdummy::model::{Report, Verdict};
 use crashdummy::scenario::Scenario;
+use crashdummy::ui::events::Events;
 use crashdummy::ui::files::Target;
 use crashdummy::ui::progress::Progress;
 use crashdummy::ui::terminal::{self, Style};
@@ -62,6 +63,10 @@ fn run(cli: &Cli) -> crashdummy::Result<u8> {
 }
 
 fn test(cli: &Cli, scenarios: &[&dyn Scenario]) -> crashdummy::Result<Report> {
+    if cli.progress == Some(ProgressFormat::Json) {
+        interrupt::watch_parent();
+        return engine::run(&cli.options(), scenarios, &Events::default());
+    }
     if !io::stderr().is_terminal() {
         return engine::run(&cli.options(), scenarios, &Silent);
     }

@@ -6,6 +6,7 @@
 //! before it is laid out, and is escaped where it enters HTML or SVG.
 
 pub mod badge;
+pub mod events;
 pub mod files;
 pub mod html;
 pub mod layout;
@@ -33,6 +34,15 @@ pub(crate) fn counts(report: &Report) -> String {
     .map(|(number, word)| format!("{number} {word}"))
     .collect::<Vec<_>>()
     .join(", ")
+}
+
+/// `3.5 of 5 stars: 14 passed, 2 failed`, or why there are no stars.
+pub(crate) fn verdict(report: &Report) -> String {
+    match (&report.rating, &report.baseline.problem) {
+        (Some(rating), _) => format!("{:.1} of 5 stars: {}", rating.stars, counts(report)),
+        (None, Some(problem)) => format!("not rated: {problem}"),
+        (None, None) => "not rated".to_owned(),
+    }
 }
 
 /// `936 ms, exit code 0, changes 1 file`

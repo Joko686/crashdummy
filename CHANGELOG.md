@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `--progress json` reports every step on stderr as one line of JSON, for programs that
+  start crashdummy. The test also stops when such a program ends. `docs/json.md` describes
+  the progress, the report and how to cancel.
+
+### Changed
+
+- Temporary directories that an earlier test could not remove, because it was ended by
+  force, are removed by the next one. On Linux, the tested command now ends as well when
+  crashdummy is killed.
+
 ## [0.1.0] - 2026-12-31
 
 First release.

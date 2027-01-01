@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 
 use crate::options::Options;
 use crate::ui::terminal::Color;
@@ -128,6 +128,12 @@ pub struct Cli {
     #[arg(long, value_name = "FILE")]
     pub badge: Option<PathBuf>,
 
+    /// Report the progress on stderr for another program, one JSON object per line
+    ///
+    /// The test also stops when that program ends.
+    #[arg(long, value_enum, value_name = "FORMAT")]
+    pub progress: Option<ProgressFormat>,
+
     /// When to use colour
     #[arg(long, value_enum, value_name = "WHEN", default_value_t)]
     pub color: Color,
@@ -147,6 +153,11 @@ pub struct Cli {
     /// Largest directory to copy, in megabytes
     #[arg(long, value_name = "MB", default_value_t = 500, value_parser = clap::value_parser!(u64).range(1..=1_000_000))]
     pub max_copy_mb: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ProgressFormat {
+    Json,
 }
 
 fn stars(text: &str) -> Result<f32, String> {

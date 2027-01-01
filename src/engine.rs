@@ -1,6 +1,5 @@
 //! Runs baseline, scenarios and the closing control run, and builds the report.
 
-use std::path::Path;
 use std::time::Instant;
 
 use crate::baseline;
@@ -16,12 +15,16 @@ use crate::shorten::Paths;
 
 /// Gets told about progress while the test runs. All methods default to nothing.
 pub trait Observer {
-    /// The directory was copied and the first baseline run is about to start.
-    fn started(&self, _command: &[String], _workspace: &Path) {}
+    /// The directory was copied and the first baseline run is about to start. `total` is
+    /// the number of checks.
+    fn started(&self, _command: &[String], _total: usize) {}
     fn baseline_done(&self, _baseline: &BaselineReport) {}
     /// Check `number` of `total` begins.
     fn check_started(&self, _info: &Info, _number: usize, _total: usize) {}
     fn check_done(&self, _check: &CheckReport) {}
+    /// All checks are done and the closing normal run begins.
+    fn control_started(&self) {}
+    fn finished(&self, _report: &Report) {}
 }
 
 pub struct Silent;
@@ -57,7 +60,7 @@ pub fn run(options: &Options, scenarios: &[&dyn Scenario], observer: &dyn Observ
     outside::check_command(options, &source)?;
     let space = Workspace::create(&source, options)?;
     let lab = Lab::new(options, &space);
-    observer.started(&options.command_text(), space.root());
+    observer.started(&options.command_text(), scenarios.len());
 
     let mut notes = space.notes.clone();
     let measured = baseline::measure(&lab)?;
@@ -76,6 +79,7 @@ pub fn run(options: &Options, scenarios: &[&dyn Scenario], observer: &dyn Observ
             checks.push(check);
         }
         rating = rating::rate(&checks);
+        observer.control_started();
         if let Some(drift) = control_run(&ctx)? {
             rating = None;
             notes.push(format!(
@@ -88,7 +92,7 @@ pub fn run(options: &Options, scenarios: &[&dyn Scenario], observer: &dyn Observ
         notes.push(format!("kept all sandboxes in {}", space.root().display()));
     }
 
-    Ok(Report {
+    let report = Report {
         schema: SCHEMA,
         version: env!("CARGO_PKG_VERSION"),
         command: options.command_text(),
@@ -99,7 +103,9 @@ pub fn run(options: &Options, scenarios: &[&dyn Scenario], observer: &dyn Observ
         notes,
         runs: lab.runs(),
         duration_ms: started.elapsed().as_millis() as u64,
-    })
+    };
+    observer.finished(&report);
+    Ok(report)
 }
 
 fn check(scenario: &dyn Scenario, ctx: &Context, lab: &Lab) -> Result<CheckReport> {
