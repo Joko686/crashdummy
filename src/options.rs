@@ -1,7 +1,9 @@
 //! Settings for one crash test, independent of how they were entered.
 
 use std::ffi::OsString;
+use std::fmt;
 use std::path::PathBuf;
+use std::str::FromStr;
 use std::time::Duration;
 
 use crate::app::options::AppOptions;
@@ -10,6 +12,62 @@ use crate::evidence::Evidence;
 use crate::model::Finding;
 use crate::quote;
 use crate::sandbox::Limits;
+
+/// Parts of the life of an app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Phase {
+    /// The start of an app that has never run before.
+    First,
+    Start,
+    Idle,
+    Use,
+    Stop,
+}
+
+/// A moment for a kill, as in `--kill-at 300` or, for apps, `--kill-at stop+5`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct KillAt {
+    /// What the time counts from; the start if missing.
+    pub phase: Option<Phase>,
+    pub millis: u64,
+}
+
+const PHASES: [(&str, Phase); 5] = [
+    ("first", Phase::First),
+    ("start", Phase::Start),
+    ("idle", Phase::Idle),
+    ("use", Phase::Use),
+    ("stop", Phase::Stop),
+];
+
+impl fmt::Display for KillAt {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some((name, _)) = PHASES.iter().find(|(_, phase)| Some(*phase) == self.phase) {
+            write!(f, "{name}+")?;
+        }
+        write!(f, "{}", self.millis)
+    }
+}
+
+impl FromStr for KillAt {
+    type Err = String;
+
+    fn from_str(text: &str) -> std::result::Result<Self, String> {
+        let (phase, millis) = match text.split_once('+') {
+            None => (None, text),
+            Some((name, millis)) => {
+                let known = PHASES.iter().find(|(known, _)| *known == name);
+                let (_, phase) =
+                    known.ok_or("expected first+, start+, idle+, use+ or stop+ and milliseconds")?;
+                (Some(*phase), millis)
+            }
+        };
+        match millis.parse() {
+            Ok(millis @ 0..=86_400_000) => Ok(KillAt { phase, millis }),
+            _ => Err("expected milliseconds, up to a day".to_owned()),
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -28,7 +86,7 @@ pub struct Options {
     /// How many moments to kill the command at.
     pub kills: u32,
     /// Exact moments instead of spread ones; used by reproduce commands.
-    pub kill_at: Vec<Duration>,
+    pub kill_at: Vec<KillAt>,
     pub keep: bool,
     /// Accept arguments that name the original directory.
     pub allow_outside: bool,
@@ -148,6 +206,16 @@ impl Options {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn moments_survive_being_written_and_read() {
+        for text in ["0", "300", "stop+5", "first+12"] {
+            assert_eq!(text.parse::<KillAt>().unwrap().to_string(), text);
+        }
+        for text in ["", "-1", "stop", "stop+", "end+5", "99999999999"] {
+            assert!(text.parse::<KillAt>().unwrap_err().starts_with("expected"), "{text}");
+        }
+    }
 
     #[test]
     fn reproduce_commands_keep_what_matters() {

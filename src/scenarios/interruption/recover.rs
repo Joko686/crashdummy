@@ -3,7 +3,6 @@ use std::ops::ControlFlow;
 use std::path::PathBuf;
 
 use super::accepted::Accepted;
-use super::problems::{Problem, Problems};
 use super::strike::{self, Strike};
 use super::torn::compared;
 use crate::context::{Context, Judgement};
@@ -11,6 +10,7 @@ use crate::crash;
 use crate::error::Result;
 use crate::evidence::{self, Run, Saved, Seen};
 use crate::model::{Group, Severity};
+use crate::problems::{Problem, Problems};
 use crate::runner::{Exit, Finished};
 use crate::scenario::{Info, Outcome, Scenario};
 use crate::tree::Tree;
@@ -66,13 +66,13 @@ impl Scenario for Recover {
             let hits = failures.attempts();
             Outcome::fail(
                 format!("{killed}, the next run went wrong after {hits} of them"),
-                failures.findings(ctx, ID, &tally.kills()),
+                failures.findings(ctx.options(), ID, &tally.kills()),
             )
         } else if !leftovers.is_empty() {
             let hits = leftovers.attempts();
             Outcome::warn(
                 format!("{killed}, always recovered, but files were left over after {hits} of them"),
-                leftovers.findings(ctx, ID, &tally.kills()),
+                leftovers.findings(ctx.options(), ID, &tally.kills()),
             )
         } else if ctx.baseline.writes.is_empty() {
             Outcome::pass(format!(
@@ -111,7 +111,7 @@ fn describe(strike: &Strike, rerun: &Finished, judgement: &Judgement, problem: &
         let diff = &judgement.diff;
         diff.changed.first().map(|(path, _)| path).or(diff.missing.first()).cloned().unwrap_or_default()
     };
-    Problem { key, summary, details, moments: vec![strike.millis()], seen: Seen::default() }
+    Problem { key, summary, details, moments: vec![strike.at()], seen: Seen::default() }
 }
 
 /// The files as the kill left them.

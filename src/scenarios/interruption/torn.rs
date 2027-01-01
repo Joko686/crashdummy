@@ -1,12 +1,12 @@
 use std::ops::ControlFlow;
 use std::time::Duration;
 
-use super::problems::{Problem, Problems};
 use super::strike::{self, Strike};
 use crate::context::Context;
 use crate::error::Result;
 use crate::evidence::{self, Run, Seen};
 use crate::model::{Group, Severity};
+use crate::problems::{Problem, Problems};
 use crate::sandbox::Sandbox;
 use crate::scenario::{Info, Outcome, Scenario};
 use crate::tree::{Change, Entry, Tree};
@@ -63,13 +63,13 @@ impl Scenario for Torn {
             let hits = torn.attempts();
             Outcome::fail(
                 format!("{killed}, {hits} of them left a torn file"),
-                torn.findings(ctx, ID, &tally.kills()),
+                torn.findings(ctx.options(), ID, &tally.kills()),
             )
         } else if !unknown.is_empty() {
             let hits = unknown.attempts();
             Outcome::warn(
                 format!("{killed}, {hits} of them left a file neither old nor new"),
-                unknown.findings(ctx, ID, &tally.kills()),
+                unknown.findings(ctx.options(), ID, &tally.kills()),
             )
         } else if baseline.writes.is_empty() {
             Outcome::pass(format!("{killed}; the command changes no {}files here", compared(ctx)))
@@ -100,7 +100,7 @@ fn problems(ctx: &Context, strike: &Strike, damages: Vec<Damage>) -> Vec<Problem
         summary: format!("{}: {} is {}", strike.when(), damage.path, damage.what),
         key: damage.path,
         details: strike.caution().into_iter().collect(),
-        moments: vec![strike.millis()],
+        moments: vec![strike.at()],
     };
     damages.into_iter().map(problem).collect()
 }
