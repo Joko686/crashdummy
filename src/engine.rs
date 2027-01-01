@@ -3,6 +3,7 @@
 use std::time::Instant;
 
 use crate::baseline;
+use crate::bundle;
 use crate::context::{Context, Lab, source_dir};
 use crate::error::{Error, Result};
 use crate::model::{BaselineReport, CheckReport, Rating, Report, SCHEMA};
@@ -104,6 +105,26 @@ pub fn run(options: &Options, scenarios: &[&dyn Scenario], observer: &dyn Observ
     }
 
     let report = report(options, measured.report, rating, checks, notes, lab.runs(), started);
+    finish(report, options, &space, &paths, observer)
+}
+
+/// Writes the bundle, which needs the copies that are removed with `space`, and tells the
+/// observer.
+pub(crate) fn finish(
+    mut report: Report,
+    options: &Options,
+    space: &Workspace,
+    paths: &Paths,
+    observer: &dyn Observer,
+) -> Result<Report> {
+    if let Some(dir) = &options.bundle
+        && let Err(error) = bundle::write(dir, &report, options, space)
+    {
+        if matches!(error, Error::Interrupted) {
+            return Err(error);
+        }
+        report.notes.push(format!("the bundle was not written: {}", paths.shorten(&error.to_string())));
+    }
     observer.finished(&report);
     Ok(report)
 }

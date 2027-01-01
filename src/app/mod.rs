@@ -98,8 +98,7 @@ pub fn run(
         notes.push(format!("kept all files in {}", space.root().display()));
     }
     let report = engine::report(options, baseline, rating, done, notes, bench.runs(), started);
-    observer.finished(&report);
-    Ok(report)
+    engine::finish(report, options, &space, &paths, observer)
 }
 
 /// Runs the app normally: once as a new one, then with the files of that first run.

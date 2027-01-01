@@ -163,6 +163,14 @@ pub struct Cli {
     #[arg(long, value_name = "FILE")]
     pub badge: Option<PathBuf>,
 
+    /// Write a folder for every warning and failure, to pass on to someone else
+    ///
+    /// With the output, the affected files and a command that shows it again, and a
+    /// copy of the directory. The directories, user name and computer name are
+    /// replaced; passwords and other private data in your files are not.
+    #[arg(long, value_name = "DIR")]
+    pub bundle: Option<PathBuf>,
+
     /// Report the progress on stderr for another program, one JSON object per line
     ///
     /// The test also stops when that program ends.
@@ -219,6 +227,7 @@ impl Cli {
         options.kills = self.kills;
         options.kill_at = self.kill_at.iter().map(|&ms| Duration::from_millis(ms)).collect();
         options.keep = self.keep;
+        options.bundle = self.bundle.clone();
         options.allow_outside = self.allow_outside;
         options.limits.bytes = self.max_copy_mb * 1_000_000;
         if self.app || self.ready.is_some() {

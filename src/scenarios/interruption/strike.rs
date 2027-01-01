@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime};
 
 use crate::context::{Context, human};
 use crate::error::Result;
-use crate::runner::Exit;
+use crate::runner::{Exit, Finished};
 use crate::sandbox::Sandbox;
 use crate::tree::{Entry, Tree};
 
@@ -34,6 +34,8 @@ enum Moment {
 /// One kill that hit the running command.
 pub struct Strike {
     pub sandbox: Sandbox,
+    /// The killed run.
+    pub run: Finished,
     elapsed: Duration,
     /// The kill was a reaction to a change of files.
     reaction: bool,
@@ -67,7 +69,7 @@ pub fn each(ctx: &Context, mut look: impl FnMut(&Strike) -> Result<ControlFlow<(
             tally.landed += 1;
             tally.after_change += usize::from(watch.stirred());
             let reaction = !matches!(moment, Moment::At(_));
-            let strike = Strike { sandbox: sandbox.clone(), elapsed: run.duration, reaction };
+            let strike = Strike { sandbox: sandbox.clone(), elapsed: run.duration, run, reaction };
             flow = look(&strike)?;
         }
         ctx.discard(&sandbox);

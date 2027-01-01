@@ -1,4 +1,6 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
+use std::path::PathBuf;
 
 use super::accepted::Accepted;
 use super::problems::{Problem, Problems};
@@ -7,9 +9,11 @@ use super::torn::compared;
 use crate::context::{Context, Judgement};
 use crate::crash;
 use crate::error::Result;
+use crate::evidence::{self, Run, Saved, Seen};
 use crate::model::{Group, Severity};
 use crate::runner::{Exit, Finished};
 use crate::scenario::{Info, Outcome, Scenario};
+use crate::tree::Tree;
 
 /// Kills the command and then runs it again, undisturbed, in what is left.
 pub struct Recover;
@@ -32,12 +36,18 @@ impl Scenario for Recover {
         let mut failures = Problems::default();
         let mut leftovers = Problems::default();
         let tally = strike::each(ctx, |strike| {
+            // Before the next run touches anything.
+            let killed = if evidence::wanted(ctx) { Some(AfterKill::keep(ctx, strike)?) } else { None };
             let rerun = ctx.run(&ctx.spec(&strike.sandbox)?)?;
             let judgement = accepted.judge(ctx, &strike.sandbox, &rerun)?;
             let Some(problem) = judgement.problem() else {
                 return Ok(ControlFlow::Continue(()));
             };
-            let shown = vec![describe(strike, &rerun, &judgement, &problem)];
+            let mut shown = describe(strike, &rerun, &judgement, &problem);
+            if let Some(killed) = killed {
+                shown.seen = killed.seen(ctx, strike, &rerun, &judgement);
+            }
+            let shown = vec![shown];
             if only_leftovers(&judgement) {
                 leftovers.attempt(shown);
             } else {
@@ -101,5 +111,52 @@ fn describe(strike: &Strike, rerun: &Finished, judgement: &Judgement, problem: &
         let diff = &judgement.diff;
         diff.changed.first().map(|(path, _)| path).or(diff.missing.first()).cloned().unwrap_or_default()
     };
-    Problem { key, summary, details, moments: vec![strike.millis()] }
+    Problem { key, summary, details, moments: vec![strike.millis()], seen: Seen::default() }
+}
+
+/// The files as the kill left them.
+struct AfterKill {
+    tree: Tree,
+    /// Paths that differ from the result of a normal run.
+    wrong: BTreeSet<String>,
+    /// Every path that may differ, with its copy.
+    copies: BTreeMap<String, Option<PathBuf>>,
+}
+
+impl AfterKill {
+    fn keep(ctx: &Context, strike: &Strike) -> Result<Self> {
+        let baseline = ctx.baseline;
+        let tree = ctx.tree(&strike.sandbox)?;
+        let diff = tree.diff(&strike.sandbox, &baseline.after, &baseline.reference, &baseline.volatile);
+        // Missing files are what an unfinished run looks like; they are not listed.
+        let wrong: BTreeSet<String> =
+            diff.changed.iter().map(|(path, _)| path).chain(&diff.extra).cloned().collect();
+        let copies = wrong
+            .iter()
+            .chain(&baseline.writes)
+            .map(|path| (path.clone(), evidence::save(ctx, &strike.sandbox.work, path)))
+            .collect();
+        Ok(AfterKill { tree, wrong, copies })
+    }
+
+    fn seen(self, ctx: &Context, strike: &Strike, rerun: &Finished, judgement: &Judgement) -> Seen {
+        let mut paths = self.wrong.clone();
+        paths.extend(evidence::affected(&judgement.diff).cloned());
+        let file = |path: String| {
+            let intact = evidence::save(ctx, &ctx.baseline.reference.work, &path);
+            let broken = match self.copies.get(&path) {
+                Some(copy) => copy.clone(),
+                // Not copied, so the kill left it as a normal run does.
+                None => self.tree.entries.get(&path).and(intact.clone()),
+            };
+            let after_rerun = evidence::save(ctx, &strike.sandbox.work, &path);
+            Saved { path, broken, after_rerun, intact }
+        };
+        let next = format!("the next run, which {}", crate::context::describe_exit(rerun.exit));
+        Seen {
+            moment: Some(strike.millis()),
+            runs: vec![Run::new("the killed run", &strike.run), Run::new(next, rerun)],
+            files: paths.into_iter().take(20).map(file).collect(),
+        }
+    }
 }

@@ -3,6 +3,8 @@
 
 use serde::Serialize;
 
+use crate::evidence::Evidence;
+
 pub const SCHEMA: u32 = 1;
 
 #[derive(Debug, Clone, Serialize)]
@@ -76,6 +78,9 @@ pub struct Finding {
     pub details: Vec<String>,
     /// A command line that shows the problem again.
     pub reproduce: String,
+    /// For `--bundle`; only collected with that option.
+    #[serde(skip)]
+    pub evidence: Option<Evidence>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

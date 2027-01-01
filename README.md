@@ -113,6 +113,14 @@ crashdummy --html report.html --svg report.svg --badge crash-test.svg -- ./build
 | `--badge` | a badge for your README: ![crash test: 5.0 of 5 stars](docs/badge.svg) |
 | `--json` | the whole report on stdout |
 | `--progress json` | one line of JSON per step on stderr, [for programs that start crashdummy](docs/json.md) |
+| `--bundle <DIR>` | a folder for every warning and failure, to pass on to someone else |
+
+A bundle holds, for each finding, the output, the affected files after the kill and after a
+normal run, and a reproduce command that works inside the bundle, next to a copy of the
+tested directory. The directories, your user name and the computer name are replaced, and
+`.git` and binary files that contain them are left out. Passwords, keys and other private
+data in your files are **not** recognised, and compressed files are not looked into, so look
+through a bundle before you share it.
 
 In CI, use the exit code. `--min-stars 4` makes a lower rating fail, whatever the findings.
 

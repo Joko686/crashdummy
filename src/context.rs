@@ -155,6 +155,11 @@ impl<'a> Context<'a> {
         self.lab.options
     }
 
+    /// The directory that holds the sandboxes.
+    pub fn scratch(&self) -> &Path {
+        self.lab.space.root()
+    }
+
     /// A fresh copy of the working directory, as before the first run.
     pub fn sandbox(&self) -> Result<Sandbox> {
         self.lab.space.sandbox()

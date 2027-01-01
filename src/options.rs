@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use crate::app::options::AppOptions;
 use crate::context::text;
+use crate::evidence::Evidence;
 use crate::model::Finding;
 use crate::quote;
 use crate::sandbox::Limits;
@@ -34,6 +35,8 @@ pub struct Options {
     pub limits: Limits,
     /// The command is a program that keeps running.
     pub app: Option<AppOptions>,
+    /// Where to write a folder per finding.
+    pub bundle: Option<PathBuf>,
 }
 
 impl Options {
@@ -55,6 +58,7 @@ impl Options {
             allow_outside: false,
             limits: Limits { bytes: 500_000_000, entries: 50_000 },
             app: None,
+            bundle: None,
         }
     }
 
@@ -132,7 +136,12 @@ impl Options {
         summary: impl Into<String>,
         details: Vec<String>,
     ) -> Finding {
-        Finding { summary: summary.into(), details, reproduce: self.reproduce(id, extra) }
+        let evidence = self.bundle.is_some().then(|| Evidence {
+            check: id.to_owned(),
+            args: extra.iter().map(|&word| word.to_owned()).collect(),
+            ..Evidence::default()
+        });
+        Finding { summary: summary.into(), details, reproduce: self.reproduce(id, extra), evidence }
     }
 }
 

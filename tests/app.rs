@@ -62,6 +62,15 @@ fn processes_that_stay_behind_are_found_and_ended() {
 }
 
 #[test]
+fn a_bundle_holds_the_reproduce_command() {
+    let out = Project::new(&[]);
+    let bundle = out.dir.join("bundle");
+    server("leaves-child", &["--bundle", bundle.to_str().unwrap()]);
+    let readme = std::fs::read_to_string(bundle.join("app-stop-1/README.md")).unwrap();
+    assert!(readme.contains("crashdummy --only app-stop --dir project --ready port:"), "{readme}");
+}
+
+#[test]
 fn an_app_that_does_not_listen_is_found() {
     let (report, _) = server("deaf", &["--stop-timeout", "1"]);
     let (verdict, text) = check(&report);

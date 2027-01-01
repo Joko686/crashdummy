@@ -1,4 +1,5 @@
 use std::io::{self, IsTerminal, Write};
+use std::path::Path;
 use std::process::ExitCode;
 
 use clap::Parser;
@@ -11,7 +12,7 @@ use crashdummy::ui::files::Target;
 use crashdummy::ui::progress::Progress;
 use crashdummy::ui::terminal::{self, Style};
 use crashdummy::ui::{badge, html, layout, svg};
-use crashdummy::{Error, interrupt, scenarios};
+use crashdummy::{Error, bundle, interrupt, scenarios};
 
 type Render = fn(&Report) -> String;
 
@@ -50,8 +51,14 @@ fn run(cli: &Cli) -> crashdummy::Result<u8> {
             files.push((Target::new(path)?, render));
         }
     }
+    if let Some(dir) = &cli.bundle {
+        bundle::check(dir)?;
+    }
 
     let report = test(cli)?;
+    if let Some(dir) = &cli.bundle {
+        tell_about_bundle(dir, &report);
+    }
     for (target, render) in &files {
         target.write(&render(&report))?;
     }
@@ -91,6 +98,18 @@ fn test(cli: &Cli) -> crashdummy::Result<Report> {
     };
     let _ = writeln!(io::stderr(), "{warning}");
     run(&Progress::start())
+}
+
+fn tell_about_bundle(dir: &Path, report: &Report) {
+    let line = if !bundle::has_findings(report) {
+        "no warning or failure, so no bundle was written".to_owned()
+    } else if dir.join("report.json").is_file() {
+        let dir = dir.display();
+        format!("bundle written to {dir}; it holds a copy of this directory, look through it before sharing")
+    } else {
+        return; // A note in the report says why.
+    };
+    let _ = writeln!(io::stderr(), "crashdummy: {line}");
 }
 
 fn exit_code(report: &Report, min_stars: Option<f32>) -> u8 {

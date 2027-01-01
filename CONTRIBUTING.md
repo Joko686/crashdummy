@@ -20,6 +20,7 @@ CI runs the same on Linux, macOS and Windows.
 | `context` | what a check may use: sandboxes, run settings, comparison with the baseline |
 | `scenarios` | the checks, one module each |
 | `model` | the report; every output format is rendered from it |
+| `bundle`, `scrub` | `--bundle`: writes the evidence of each finding, without names or personal paths |
 | `ui` | terminal, HTML, SVG and badge; `layout` is shared by terminal and SVG |
 | `app::guard` | keeps an app from writing outside its test directory, and proves it first |
 | `app::process` | starts an app under the guard, asks it to stop, and ends everything it started |
