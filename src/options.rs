@@ -202,7 +202,13 @@ impl Options {
             args: extra.iter().map(|&word| word.to_owned()).collect(),
             ..Evidence::default()
         });
-        Finding { summary: summary.into(), details, reproduce: self.reproduce(id, extra), evidence }
+        Finding {
+            summary: summary.into(),
+            details,
+            reproduce: self.reproduce(id, extra),
+            folder: None,
+            evidence,
+        }
     }
 }
 

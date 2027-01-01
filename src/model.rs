@@ -21,6 +21,8 @@ pub struct Report {
     pub rating: Option<Rating>,
     pub checks: Vec<CheckReport>,
     pub notes: Vec<String>,
+    /// The directory that `--bundle` has written, as an absolute path.
+    pub bundle: Option<String>,
     /// How often the command was really started.
     pub runs: u32,
     pub duration_ms: u64,
@@ -78,6 +80,8 @@ pub struct Finding {
     pub details: Vec<String>,
     /// A command line that shows the problem again.
     pub reproduce: String,
+    /// Its folder in the bundle, as an absolute path.
+    pub folder: Option<String>,
     /// For `--bundle`; only collected with that option.
     #[serde(skip)]
     pub evidence: Option<Evidence>,

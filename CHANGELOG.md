@@ -20,9 +20,10 @@ All notable changes to this project are documented here. The format follows
 - `--kill-at` takes moments such as `stop+5` for apps.
 - `--bundle <DIR>` writes a folder for every warning and failure: output, affected files,
   the moment of the kill and a reproduce command that works without the original
-  directory. Directories, user name and computer name are replaced.
+  directory. Directories, user name and computer name are replaced. `--json` names the
+  folders.
 - `--progress json` reports every step on stderr as one line of JSON, for programs that
-  start crashdummy. The test also stops when such a program ends. `docs/json.md` describes
+  start crashdummy, with the verdict as soon as a check ends. The test also stops when such a program ends. `docs/json.md` describes
   the progress, the report and how to cancel.
 
 ### Changed
