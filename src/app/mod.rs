@@ -64,6 +64,11 @@ impl Normal {
         (self.ready * 10).max(Duration::from_secs(10)).min(options.timeout)
     }
 
+    /// Does it write anything at all, as far as the last normal run shows?
+    pub fn writes(&self) -> bool {
+        self.changes.iter().any(|files| !files.is_empty())
+    }
+
     pub fn stop_time(&self) -> Duration {
         self.stops.last().map(|stop| stop.took).unwrap_or_default()
     }
@@ -208,6 +213,10 @@ fn hint(bench: &Bench, start: &Start) -> Option<String> {
     let electron = path.parent().is_some_and(|dir| dir.join("resources").join("app.asar").exists());
     Some(if cfg!(windows) && electron {
         "this is an Electron app, and those do not start while the system protects your files from them"
+            .to_owned()
+    } else if cfg!(windows) {
+        "the app cannot write outside its test directory; one that insists on that, or on opening named \
+         pipes of its own, does not start here"
             .to_owned()
     } else {
         "the app cannot write outside its test directory; one that insists on that does not start here"
