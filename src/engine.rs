@@ -5,7 +5,7 @@ use std::time::Instant;
 use crate::baseline;
 use crate::context::{Context, Lab, source_dir};
 use crate::error::{Error, Result};
-use crate::model::{BaselineReport, CheckReport, Report, SCHEMA};
+use crate::model::{BaselineReport, CheckReport, Rating, Report, SCHEMA};
 use crate::options::Options;
 use crate::outside;
 use crate::rating;
@@ -30,18 +30,23 @@ pub trait Observer {
 pub struct Silent;
 impl Observer for Silent {}
 
-/// The scenarios selected by `--only` and `--skip`, in report order.
-pub fn select<'s>(all: &'s [&'s dyn Scenario], options: &Options) -> Result<Vec<&'s dyn Scenario>> {
+/// The checks selected by `--only` and `--skip`, in report order.
+pub fn select<'s, T: ?Sized>(
+    all: &'s [&'s T],
+    info: impl Fn(&T) -> Info,
+    options: &Options,
+) -> Result<Vec<&'s T>> {
     for wanted in options.only.iter().chain(&options.skip) {
-        if !all.iter().any(|s| s.info().id == wanted) {
-            return Err(Error::msg(format!("unknown check '{wanted}'; see crashdummy --list")));
+        if !all.iter().any(|check| info(check).id == wanted) {
+            let mode = if options.app.is_some() { "with --app" } else { "without --app" };
+            return Err(Error::msg(format!("there is no check '{wanted}' {mode}; see crashdummy --list")));
         }
     }
-    let mut chosen: Vec<&dyn Scenario> = all
+    let mut chosen: Vec<&T> = all
         .iter()
         .copied()
-        .filter(|s| {
-            let id = s.info().id;
+        .filter(|check| {
+            let id = info(check).id;
             (options.only.is_empty() || options.only.iter().any(|o| o == id))
                 && !options.skip.iter().any(|o| o == id)
         })
@@ -49,13 +54,13 @@ pub fn select<'s>(all: &'s [&'s dyn Scenario], options: &Options) -> Result<Vec<
     if chosen.is_empty() {
         return Err(Error::msg("no checks left to run"));
     }
-    chosen.sort_by_key(|s| s.info().group);
+    chosen.sort_by_key(|check| info(check).group);
     Ok(chosen)
 }
 
 pub fn run(options: &Options, scenarios: &[&dyn Scenario], observer: &dyn Observer) -> Result<Report> {
     let started = Instant::now();
-    let scenarios = select(scenarios, options)?;
+    let scenarios = select(scenarios, |scenario| scenario.info(), options)?;
     let source = canonical(&source_dir(options))?;
     outside::check_command(options, &source)?;
     let space = Workspace::create(&source, options)?;
@@ -73,8 +78,9 @@ pub fn run(options: &Options, scenarios: &[&dyn Scenario], observer: &dyn Observ
     if let Some(baseline) = &measured.baseline {
         let ctx = Context::new(&lab, baseline);
         for (index, scenario) in scenarios.iter().enumerate() {
-            observer.check_started(&scenario.info(), index + 1, scenarios.len());
-            let check = check(*scenario, &ctx, &lab)?;
+            let info = scenario.info();
+            observer.check_started(&info, index + 1, scenarios.len());
+            let check = check(&info, &paths, || lab.runs(), || scenario.run(&ctx))?;
             observer.check_done(&check);
             checks.push(check);
         }
@@ -92,32 +98,48 @@ pub fn run(options: &Options, scenarios: &[&dyn Scenario], observer: &dyn Observ
         notes.push(format!("kept all sandboxes in {}", space.root().display()));
     }
 
-    let report = Report {
-        schema: SCHEMA,
-        version: env!("CARGO_PKG_VERSION"),
-        command: options.command_text(),
-        platform: format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
-        baseline: measured.report,
-        rating,
-        checks,
-        notes,
-        runs: lab.runs(),
-        duration_ms: started.elapsed().as_millis() as u64,
-    };
+    let report = report(options, measured.report, rating, checks, notes, lab.runs(), started);
     observer.finished(&report);
     Ok(report)
 }
 
-fn check(scenario: &dyn Scenario, ctx: &Context, lab: &Lab) -> Result<CheckReport> {
-    let info = scenario.info();
+pub(crate) fn report(
+    options: &Options,
+    baseline: BaselineReport,
+    rating: Option<Rating>,
+    checks: Vec<CheckReport>,
+    notes: Vec<String>,
+    runs: u32,
+    started: Instant,
+) -> Report {
+    Report {
+        schema: SCHEMA,
+        version: env!("CARGO_PKG_VERSION"),
+        command: options.command_text(),
+        platform: format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
+        baseline,
+        rating,
+        checks,
+        notes,
+        runs,
+        duration_ms: started.elapsed().as_millis() as u64,
+    }
+}
+
+/// Runs one check. `runs` tells how often the command was started so far.
+pub(crate) fn check(
+    info: &Info,
+    paths: &Paths,
+    runs: impl Fn() -> u32,
+    test: impl FnOnce() -> Result<Outcome>,
+) -> Result<CheckReport> {
     let started = Instant::now();
-    let runs = lab.runs();
-    let mut outcome = match scenario.run(ctx) {
+    let before = runs();
+    let mut outcome = match test() {
         Ok(outcome) => outcome,
         Err(Error::Interrupted) => return Err(Error::Interrupted),
         Err(error) => Outcome::skip(format!("could not be tested: {error}")),
     };
-    let paths = Paths::new(lab.space.root());
     outcome.summary = paths.shorten(&outcome.summary);
     for finding in &mut outcome.findings {
         finding.summary = paths.shorten(&finding.summary);
@@ -133,7 +155,7 @@ fn check(scenario: &dyn Scenario, ctx: &Context, lab: &Lab) -> Result<CheckRepor
         verdict: outcome.verdict,
         summary: outcome.summary,
         findings: outcome.findings,
-        runs: lab.runs() - runs,
+        runs: runs() - before,
         duration_ms: started.elapsed().as_millis() as u64,
     })
 }

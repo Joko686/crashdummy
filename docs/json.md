@@ -60,7 +60,7 @@ disappears; new fields can appear at any time.
 | `schema`, `version` | `1`, and the version of crashdummy |
 | `command` | the tested command, one string per argument |
 | `platform` | for example `windows-x86_64` |
-| `baseline` | the normal runs: `runs`, `duration_ms`, `exit_code`, `writes`, `stdout_stable`, and `problem`, which says why there is no rating |
+| `baseline` | the normal runs: `runs`, `duration_ms`, `exit_code`, `writes`, `stdout_stable`, and `problem`, which says why there is no rating. For apps, `ready` is what showed that they had started, and `duration_ms` the time until then; `exit_code` is then `null` |
 | `rating` | `null`, or `stars` (0 to 5 in half steps), `score` (0 to 1), `capped`, and the numbers `passed`, `warned`, `failed`, `skipped` |
 | `checks` | one object per check: `id`, `title`, `group`, `severity`, `verdict` (`pass`, `warn`, `fail`, `skip`), `summary`, `findings`, `runs`, `duration_ms` |
 | `checks[].findings` | `summary`, `details` (a list of lines) and `reproduce`, a command line |

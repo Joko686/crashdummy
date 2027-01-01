@@ -2,10 +2,10 @@ use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
 
 use clap::Parser;
-use crashdummy::cli::{Cli, ProgressFormat, exit};
-use crashdummy::engine::{self, Silent};
+use crashdummy::app::{self, checks};
+use crashdummy::cli::{self, Cli, ProgressFormat, exit};
+use crashdummy::engine::{self, Observer, Silent};
 use crashdummy::model::{Report, Verdict};
-use crashdummy::scenario::Scenario;
 use crashdummy::ui::events::Events;
 use crashdummy::ui::files::Target;
 use crashdummy::ui::progress::Progress;
@@ -16,6 +16,10 @@ use crashdummy::{Error, interrupt, scenarios};
 type Render = fn(&Report) -> String;
 
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    if let Some(code) = app::process::ctrl_c::as_helper() {
+        return code;
+    }
     let cli = Cli::parse();
     interrupt::install();
     match run(&cli) {
@@ -32,10 +36,9 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: &Cli) -> crashdummy::Result<u8> {
-    let scenarios = scenarios::all();
     let style = Style::detect(cli.color, cli.ascii);
     if cli.list {
-        print(&terminal::render(&layout::list(&scenarios, terminal::shape()), style))?;
+        print(&terminal::render(&layout::list(&cli::all_checks(), terminal::shape()), style))?;
         return Ok(exit::OK);
     }
     // Before the long run, so that a wrong path is not noticed only at its end.
@@ -48,7 +51,7 @@ fn run(cli: &Cli) -> crashdummy::Result<u8> {
         }
     }
 
-    let report = test(cli, &scenarios)?;
+    let report = test(cli)?;
     for (target, render) in &files {
         target.write(&render(&report))?;
     }
@@ -62,20 +65,32 @@ fn run(cli: &Cli) -> crashdummy::Result<u8> {
     Ok(exit_code(&report, cli.min_stars))
 }
 
-fn test(cli: &Cli, scenarios: &[&dyn Scenario]) -> crashdummy::Result<Report> {
+fn test(cli: &Cli) -> crashdummy::Result<Report> {
+    let options = cli.options()?;
+    let run = |observer: &dyn Observer| match &options.app {
+        Some(app) => app::run(&options, app, checks::ALL, observer),
+        None => engine::run(&options, &scenarios::all(), observer),
+    };
     if cli.progress == Some(ProgressFormat::Json) {
         interrupt::watch_parent();
-        return engine::run(&cli.options(), scenarios, &Events::default());
+        return run(&Events::default());
     }
     if !io::stderr().is_terminal() {
-        return engine::run(&cli.options(), scenarios, &Silent);
+        return run(&Silent);
     }
-    let _ = writeln!(
-        io::stderr(),
-        "Your command now runs many times in temporary copies of this directory and gets killed on purpose.\n\
-         Anything it does outside that directory is real. Ctrl-C stops the test.\n"
-    );
-    engine::run(&cli.options(), scenarios, &Progress::start())
+    let warning = match &options.app {
+        Some(_) => {
+            "Your app now starts many times, with settings of its own, and gets killed on purpose.\n\
+             It cannot change files anywhere else, but what it does over the network is real.\n\
+             Ctrl-C stops the test.\n"
+        }
+        None => {
+            "Your command now runs many times in temporary copies of this directory and gets killed on purpose.\n\
+             Anything it does outside that directory is real. Ctrl-C stops the test.\n"
+        }
+    };
+    let _ = writeln!(io::stderr(), "{warning}");
+    run(&Progress::start())
 }
 
 fn exit_code(report: &Report, min_stars: Option<f32>) -> u8 {

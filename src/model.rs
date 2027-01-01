@@ -30,6 +30,8 @@ pub struct BaselineReport {
     /// Median duration of an undisturbed run.
     pub duration_ms: u64,
     pub exit_code: Option<i32>,
+    /// With `--app`: what showed that it was ready. The duration is the time until then.
+    pub ready: Option<String>,
     /// Files and directories that the command creates or changes.
     pub writes: usize,
     /// Did every baseline run print the same to stdout?
@@ -105,6 +107,8 @@ pub enum Group {
     Paths,
     Environment,
     Streams,
+    /// Programs that keep running, tested with `--app`.
+    App,
 }
 
 impl Severity {
@@ -137,8 +141,14 @@ impl Verdict {
 }
 
 impl Group {
-    pub const ALL: [Group; 5] =
-        [Group::Interruption, Group::Repetition, Group::Paths, Group::Environment, Group::Streams];
+    pub const ALL: [Group; 6] = [
+        Group::Interruption,
+        Group::Repetition,
+        Group::Paths,
+        Group::Environment,
+        Group::Streams,
+        Group::App,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -147,6 +157,7 @@ impl Group {
             Group::Paths => "Paths",
             Group::Environment => "Environment",
             Group::Streams => "Streams",
+            Group::App => "App",
         }
     }
 }

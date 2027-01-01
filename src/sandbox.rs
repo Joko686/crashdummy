@@ -26,6 +26,7 @@ pub struct Limits {
 /// Owns the temporary root. Dropping it deletes everything, unless `keep` is set.
 #[derive(Debug)]
 pub struct Workspace {
+    source: PathBuf,
     root: PathBuf,
     leaf: OsString,
     next: Cell<usize>,
@@ -65,8 +66,15 @@ impl Workspace {
         };
 
         let leaf = source.file_name().map_or_else(|| OsString::from("work"), OsStr::to_owned);
-        let mut workspace =
-            Workspace { root, leaf, next: Cell::new(0), keep: options.keep, lock, notes: Vec::new() };
+        let mut workspace = Workspace {
+            source: source.clone(),
+            root,
+            leaf,
+            next: Cell::new(0),
+            keep: options.keep,
+            lock,
+            notes: Vec::new(),
+        };
         let seed = workspace.seed();
         let mut copier = Copier {
             source: source.clone(),
@@ -88,6 +96,16 @@ impl Workspace {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// The original directory, which is only read.
+    pub fn source(&self) -> &Path {
+        &self.source
+    }
+
+    /// Its name, which every copy keeps.
+    pub fn leaf(&self) -> &Path {
+        Path::new(&self.leaf)
     }
 
     /// The untouched copy that all sandboxes are made from.
@@ -293,7 +311,7 @@ fn make_link(target: &Path, at: &Path, dir: bool) -> io::Result<()> {
 }
 
 /// Copies the seed, which holds only directories, files and relative inner links.
-fn copy_plain(from: &Path, to: &Path) -> Result<()> {
+pub(crate) fn copy_plain(from: &Path, to: &Path) -> Result<()> {
     for entry in fs::read_dir(from).map_err(|e| Error::io("read", from, &e))? {
         if crate::interrupt::requested() {
             return Err(Error::Interrupted);

@@ -13,7 +13,6 @@ use crate::model::Finding;
 use crate::options::Options;
 use crate::outside::GIT_LOCATION;
 use crate::pty;
-use crate::quote;
 use crate::resolve::resolve_program;
 use crate::runner::{self, Env, Exit, Finished, Program, RunSpec, Running, Stdin, Stdout};
 use crate::sandbox::{Sandbox, Workspace};
@@ -111,28 +110,40 @@ impl<'a> Lab<'a> {
         let Some(line) = &self.options.verify else {
             return Ok(None);
         };
-        let run = runner::run(&RunSpec {
-            program: Program::Shell(line.clone()),
-            dir: sandbox.work.clone(),
-            env: self.env(sandbox),
-            stdin: Stdin::Null,
-            stdout: Stdout::Capture,
-            kill_after: None,
-            timeout: self.options.timeout,
-        })?;
-        if run.exit == Exit::Code(0) {
-            return Ok(None);
-        }
-        let said = [&run.stderr, &run.stdout]
-            .into_iter()
-            .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
-            .find_map(|text| text.lines().rfind(|l| !l.trim().is_empty()).map(str::to_owned));
-        let exit = describe_exit(run.exit);
-        Ok(Some(match said {
-            Some(line) => format!("verify command {exit}: {}", crash::printable(&line, 120)),
-            None => format!("verify command {exit}"),
-        }))
+        shell_complaint("verify", line, &sandbox.work, self.env(sandbox), self.options.timeout)
     }
+}
+
+/// Runs a shell command of the user. Returns a complaint if it fails, e.g.
+/// `verify command exited with code 1: <the last line that it printed>`.
+pub(crate) fn shell_complaint(
+    what: &str,
+    line: &str,
+    dir: &Path,
+    env: Env,
+    timeout: Duration,
+) -> Result<Option<String>> {
+    let run = runner::run(&RunSpec {
+        program: Program::Shell(line.to_owned()),
+        dir: dir.to_owned(),
+        env,
+        stdin: Stdin::Null,
+        stdout: Stdout::Capture,
+        kill_after: None,
+        timeout,
+    })?;
+    if run.exit == Exit::Code(0) {
+        return Ok(None);
+    }
+    let said = [&run.stderr, &run.stdout]
+        .into_iter()
+        .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+        .find_map(|text| text.lines().rfind(|l| !l.trim().is_empty()).map(str::to_owned));
+    let exit = describe_exit(run.exit);
+    Ok(Some(match said {
+        Some(line) => format!("{what} command {exit}: {}", crash::printable(&line, 120)),
+        None => format!("{what} command {exit}"),
+    }))
 }
 
 impl<'a> Context<'a> {
@@ -244,16 +255,6 @@ impl<'a> Context<'a> {
         None
     }
 
-    /// `crashdummy --only <id> <extra> <the user's options> -- <command>`
-    pub fn reproduce(&self, id: &str, extra: &[&str]) -> String {
-        let mut words = vec!["crashdummy".to_owned(), "--only".to_owned(), id.to_owned()];
-        words.extend(extra.iter().map(|&word| word.to_owned()));
-        words.extend(self.options().shared_args());
-        words.push("--".to_owned());
-        words.extend(self.options().command_text());
-        quote::line(words)
-    }
-
     /// A finding with a reproduce command.
     pub fn finding(
         &self,
@@ -262,7 +263,7 @@ impl<'a> Context<'a> {
         summary: impl Into<String>,
         details: Vec<String>,
     ) -> Finding {
-        Finding { summary: summary.into(), details, reproduce: self.reproduce(id, extra) }
+        self.options().finding(id, extra, summary, details)
     }
 }
 
