@@ -114,6 +114,18 @@ impl<'a> Lab<'a> {
     }
 }
 
+pub(crate) fn shell_spec(line: &str, dir: &Path, env: Env, timeout: Duration) -> RunSpec {
+    RunSpec {
+        program: Program::Shell(line.to_owned()),
+        dir: dir.to_owned(),
+        env,
+        stdin: Stdin::Null,
+        stdout: Stdout::Capture,
+        kill_after: None,
+        timeout,
+    }
+}
+
 /// Runs a shell command of the user. Returns a complaint if it fails, e.g.
 /// `verify command exited with code 1: <the last line that it printed>`.
 pub(crate) fn shell_complaint(
@@ -123,15 +135,7 @@ pub(crate) fn shell_complaint(
     env: Env,
     timeout: Duration,
 ) -> Result<Option<String>> {
-    let run = runner::run(&RunSpec {
-        program: Program::Shell(line.to_owned()),
-        dir: dir.to_owned(),
-        env,
-        stdin: Stdin::Null,
-        stdout: Stdout::Capture,
-        kill_after: None,
-        timeout,
-    })?;
+    let run = runner::run(&shell_spec(line, dir, env, timeout))?;
     if run.exit == Exit::Code(0) {
         return Ok(None);
     }

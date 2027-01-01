@@ -70,18 +70,24 @@ impl Asked {
     }
 }
 
+/// `Err` if this is a desktop app that the user has open right now.
+pub fn refuse_if_open(program: &std::path::Path) -> Result<()> {
+    #[cfg(windows)]
+    if window::is_open_already(program) {
+        return Err(Error::msg(format!(
+            "{} is already running; close it first, so that the test cannot disturb it",
+            program.display()
+        )));
+    }
+    let _ = program;
+    Ok(())
+}
+
 /// How long ended processes may take to disappear.
 const LONGEST_END: Duration = Duration::from_secs(5);
 
 impl App {
     pub fn start(launch: &Launch, guard: &Guard) -> Result<App> {
-        #[cfg(windows)]
-        if window::is_open_already(&launch.path) {
-            return Err(Error::msg(format!(
-                "{} is already running; close it first, so that the test cannot disturb it",
-                launch.path.display()
-            )));
-        }
         let (process, stdout, stderr) = platform::start(launch, guard)
             .map_err(|e| Error::msg(format!("cannot start {}: {e}", launch.path.display())))?;
         let started = Instant::now();
@@ -93,6 +99,10 @@ impl App {
             exit: None,
             gone: false,
         })
+    }
+
+    pub fn started(&self) -> Instant {
+        self.started
     }
 
     pub fn elapsed(&self) -> Duration {

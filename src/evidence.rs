@@ -63,15 +63,19 @@ pub fn wanted(ctx: &Context) -> bool {
 
 /// Copies one file away. Links are not followed: they may lead anywhere.
 pub fn save(ctx: &Context, work: &Path, path: &str) -> Option<PathBuf> {
+    copy_to(ctx.scratch(), &work.join(path))
+}
+
+/// The same below the directory `scratch` of the workspace.
+pub(crate) fn copy_to(scratch: &Path, from: &Path) -> Option<PathBuf> {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let from = work.join(path);
-    if !fs::symlink_metadata(&from).ok()?.is_file() {
+    if !fs::symlink_metadata(from).ok()?.is_file() {
         return None;
     }
-    let dir = ctx.scratch().join("evidence");
+    let dir = scratch.join("evidence");
     fs::create_dir_all(&dir).ok()?;
     let to = dir.join(NEXT.fetch_add(1, Ordering::Relaxed).to_string());
-    fs::copy(&from, &to).ok()?;
+    fs::copy(from, &to).ok()?;
     Some(to)
 }
 

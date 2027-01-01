@@ -7,26 +7,33 @@
 
 pub mod bench;
 pub mod checks;
+pub mod facts;
 pub mod guard;
 pub mod options;
 pub mod place;
 pub mod process;
 pub mod ready;
 pub mod session;
+pub mod strike;
+pub mod watch;
 
+use std::cell::OnceCell;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use bench::{Bench, Cycle};
+use bench::{Bench, With};
 use checks::Check;
+use facts::{Expected, Facts};
 use options::AppOptions;
 use place::Image;
-use session::{Start, Stop};
+use session::{End, Start, Stop};
+use strike::Strikes;
 
 use crate::context::source_dir;
 use crate::engine::{self, Observer};
 use crate::error::Result;
 use crate::model::{BaselineReport, Report};
-use crate::options::Options;
+use crate::options::{Options, Phase};
 use crate::outside;
 use crate::sandbox::{Workspace, canonical};
 use crate::shorten::Paths;
@@ -39,6 +46,13 @@ pub struct Normal {
     /// The files after its first run. A used app has more to lose than a new one.
     pub used: Image,
     pub stops: Vec<Stop>,
+    /// What its files say after every run.
+    pub expected: Expected,
+    /// How long the `--use` command takes.
+    pub use_time: Duration,
+    /// Files that usually change until it is ready, in use, and while it stops.
+    pub changes: [Vec<PathBuf>; 3],
+    strikes: OnceCell<Strikes>,
 }
 
 const RUNS: u32 = 3;
@@ -47,6 +61,31 @@ impl Normal {
     /// How long a start may take, derived from the normal one.
     pub fn patience(&self, options: &Options) -> Duration {
         (self.ready * 10).max(Duration::from_secs(10)).min(options.timeout)
+    }
+
+    pub fn stop_time(&self) -> Duration {
+        self.stops.last().map(|stop| stop.took).unwrap_or_default()
+    }
+
+    pub fn stops_cleanly(&self) -> bool {
+        self.stops.iter().all(|stop| stop.end == End::Clean)
+    }
+
+    pub fn changed_in(&self, phase: Phase) -> &[PathBuf] {
+        match phase {
+            Phase::First | Phase::Start => &self.changes[0],
+            Phase::Idle => &[],
+            Phase::Use => &self.changes[1],
+            Phase::Stop => &self.changes[2],
+        }
+    }
+
+    /// The kills that several checks look at.
+    pub fn strikes(&self, bench: &Bench) -> Result<&Strikes> {
+        if self.strikes.get().is_none() {
+            let _ = self.strikes.set(strike::all(bench, self)?);
+        }
+        Ok(self.strikes.get_or_init(Strikes::default))
     }
 }
 
@@ -85,8 +124,8 @@ pub fn run(
         rating = crate::rating::rate(&done);
         observer.control_started();
         bench.place.reset(&normal.used)?;
-        let control = bench.cycle(normal.patience(options))?;
-        if let Some(drift) = problem(&control, app) {
+        let control = bench.cycle(&bench.place, normal.patience(options), With::EVERYTHING)?;
+        if let Some(drift) = control.problem(app) {
             rating = None;
             notes.push(paths.shorten(&format!(
                 "not scored: a normal run at the end went wrong, other than the first ones (the app {drift}); \
@@ -103,13 +142,16 @@ pub fn run(
 
 /// Runs the app normally: once as a new one, then with the files of that first run.
 fn measure(bench: &Bench, report: &mut BaselineReport, notes: &mut Vec<String>) -> Result<Option<Normal>> {
+    let place = &bench.place;
+    let read = || Facts::read(place, &bench.options.ignore);
     let mut used = None;
-    let (mut times, mut stops) = (Vec::new(), Vec::new());
+    let (mut times, mut stops, mut facts) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut use_time, mut changes) = Default::default();
     for number in 1..=RUNS {
-        bench.place.reset(used.as_ref().unwrap_or(&bench.unused))?;
-        let cycle = bench.cycle(bench.options.timeout)?;
+        place.reset(used.as_ref().unwrap_or(&bench.unused))?;
+        let cycle = bench.cycle(place, bench.options.timeout, With::EVERYTHING)?;
         report.runs = number;
-        if let Some(problem) = problem(&cycle, bench.app) {
+        if let Some(problem) = cycle.problem(bench.app) {
             let which = if number == 1 { String::new() } else { format!(" (start {number} of {RUNS})") };
             report.problem = Some(format!("the app {problem}{which}"));
             notes.extend(cycle.stderr);
@@ -121,20 +163,32 @@ fn measure(bench: &Bench, report: &mut BaselineReport, notes: &mut Vec<String>) 
             report.ready = Some(sign);
         }
         stops.extend(cycle.stop);
+        facts.push(read());
+        (use_time, changes) = (cycle.use_time, cycle.changes);
         if used.is_none() {
             used = Some(bench.save()?);
+        }
+    }
+    // What an app that nobody has used contains, to know what the user has added to it.
+    let mut new = None;
+    if bench.app.exercise.is_some() {
+        place.reset(&bench.unused)?;
+        if bench.cycle(place, bench.options.timeout, With::NOTHING)?.problem(bench.app).is_none() {
+            new = Some(read());
         }
     }
     times.sort();
     let ready = times[times.len() / 2];
     report.duration_ms = ready.as_millis() as u64;
-    Ok(used.map(|used| Normal { ready, used, stops }))
-}
-
-/// What is wrong with an undisturbed run, to go after "the app". How it stopped is the
-/// business of a check.
-fn problem(cycle: &Cycle, app: &AppOptions) -> Option<String> {
-    cycle.start.problem(&app.ready).or_else(|| cycle.problem.clone())
+    Ok(used.map(|used| Normal {
+        ready,
+        used,
+        stops,
+        expected: Expected::new(&facts, new.as_ref()),
+        use_time,
+        changes,
+        strikes: OnceCell::new(),
+    }))
 }
 
 /// What may be the reason if an app does not even start here.

@@ -7,6 +7,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use super::{facts, strike};
 use crate::error::{Error, Result};
 use crate::runner::Env;
 use crate::sandbox::{copy_plain, remove_tree};
@@ -39,9 +40,14 @@ const FOLDERS: &[&str] = if cfg!(windows) {
 impl Place {
     /// `leaf` is the name of the working directory.
     pub fn new(outer: &Path, leaf: &Path) -> Self {
+        Self::named(outer, Path::new("home"), leaf)
+    }
+
+    /// The same with another name for the home directory.
+    pub fn named(outer: &Path, home: &Path, leaf: &Path) -> Self {
         Place {
             work: outer.join("w").join(leaf),
-            home: outer.join("home"),
+            home: outer.join(home),
             tmp: outer.join("tmp"),
             outer: outer.to_owned(),
         }
@@ -60,7 +66,30 @@ impl Place {
             fs::create_dir_all(dir).map_err(|e| Error::io("create", dir, &e))?;
         }
         copy_plain(&image.work, &self.work)?;
-        copy_plain(&image.home, &self.home)
+        copy_plain(&image.home, &self.home)?;
+        self.look_old();
+        Ok(())
+    }
+
+    /// Some systems count file times in steps of several milliseconds. A quick write would go
+    /// unnoticed in a file that was copied just now. Windows keeps the old time in copies.
+    fn look_old(&self) {
+        if cfg!(windows) {
+            return;
+        }
+        let then = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        for root in [&self.work, &self.home] {
+            facts::walk(root, &mut |path| {
+                if let Ok(file) = fs::File::open(path) {
+                    let _ = file.set_modified(then);
+                }
+            });
+        }
+    }
+
+    /// The file that a report calls `shown`.
+    pub fn find(&self, shown: &str) -> PathBuf {
+        strike::find(&self.work, &self.home, shown)
     }
 
     /// Keeps a copy of the files as they are now in the new directory `dir`.
@@ -116,6 +145,18 @@ impl Image {
             fs::create_dir_all(&folder).map_err(|e| Error::io("create", &folder, &e))?;
         }
         Ok(Image { work, home })
+    }
+
+    /// The file that a report calls `shown`.
+    pub fn find(&self, shown: &str) -> PathBuf {
+        strike::find(&self.work, &self.home, shown)
+    }
+
+    /// Removes the copy, which has to come from [`Place::save`].
+    pub fn discard(&self) {
+        if let Some(dir) = self.home.parent() {
+            remove_tree(dir);
+        }
     }
 }
 

@@ -315,7 +315,11 @@ impl Bundle {
             }
             let versions = [
                 ("broken", &saved.broken, true),
-                ("after-rerun", &saved.after_rerun, seen.runs.len() > 1 && seen.moment.is_some()),
+                (
+                    "after-rerun",
+                    &saved.after_rerun,
+                    saved.after_rerun.is_some() || (seen.runs.len() > 1 && seen.moment.is_some()),
+                ),
                 ("intact", &saved.intact, true),
             ];
             let mut states = Vec::new();

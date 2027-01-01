@@ -6,7 +6,10 @@ use super::bench::Bench;
 use crate::error::Result;
 use crate::scenario::{Info, Outcome};
 
+mod crash;
+mod places;
 mod stop;
+mod twice;
 
 pub trait Check: Sync {
     fn info(&self) -> Info;
@@ -15,4 +18,5 @@ pub trait Check: Sync {
     fn run(&self, bench: &Bench, normal: &Normal) -> Result<Outcome>;
 }
 
-pub const ALL: &[&dyn Check] = &[&stop::Stops];
+pub const ALL: &[&dyn Check] =
+    &[&crash::Restarts, &crash::KeepsData, &stop::Stops, &twice::Twice, &places::SPACES, &places::UNICODE];

@@ -63,6 +63,17 @@ impl Session {
         Session { app, ready: ready.clone(), file }
     }
 
+    /// When the app was started.
+    pub fn started(&self) -> Instant {
+        self.app.started()
+    }
+
+    /// Everything it has printed, as a finished run.
+    pub fn finished(&self, exit: Exit) -> Finished {
+        let (stdout, stderr) = self.app.output();
+        Finished { exit, duration: self.app.elapsed(), stdout, stderr }
+    }
+
     /// What shows that the app is ready right now.
     fn sign(&self) -> Option<String> {
         match &self.ready {
@@ -183,18 +194,15 @@ impl Session {
     }
 
     pub fn stderr_tail(&self, lines: usize) -> Vec<String> {
-        crash::stderr_tail(&finished(Exit::Killed, self.app.output().1), lines)
+        crash::stderr_tail(&self.finished(Exit::Killed), lines)
     }
-}
-
-fn finished(exit: Exit, stderr: Vec<u8>) -> Finished {
-    Finished { exit, duration: Duration::ZERO, stdout: Vec::new(), stderr }
 }
 
 /// Did the end look like a crash? Python reports Ctrl-C like an error, which it is not.
 fn crash_sign(exit: Exit, stderr: Vec<u8>) -> Option<String> {
     let asked = String::from_utf8_lossy(&stderr).lines().any(|line| line.starts_with("KeyboardInterrupt"));
-    if asked { None } else { crash::signature(&finished(exit, stderr)) }
+    let run = Finished { exit, duration: Duration::ZERO, stdout: Vec::new(), stderr };
+    if asked { None } else { crash::signature(&run) }
 }
 
 impl Start {

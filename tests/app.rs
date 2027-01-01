@@ -115,6 +115,76 @@ fn the_app_is_used_as_told_and_the_result_is_checked() {
     assert!(report["baseline"]["problem"].as_str().unwrap().contains("verify command"), "{report:#}");
 }
 
+/// All checks for the server with this fault, which a client uses as well.
+fn all_checks(fault: &str, options: &[&str]) -> Value {
+    let port = free_port();
+    let (app, ready) = (fixture("app_server"), format!("port:{port}"));
+    let exercise = format!("\"{}\" use {port} somebody", app.display());
+    let mut all = vec!["--ready", &ready, "--use", &exercise, "--kills", "4"];
+    all.extend(options);
+    let (report, _) = Project::new(&[]).report(&all, &app, &[fault, &port]);
+    assert_eq!(report["baseline"]["problem"], Value::Null, "{report:#}");
+    report
+}
+
+fn verdict<'a>(report: &'a Value, id: &str) -> &'a str {
+    let checks = report["checks"].as_array().unwrap();
+    checks.iter().find(|check| check["id"] == id).unwrap()["verdict"].as_str().unwrap()
+}
+
+#[test]
+fn an_app_without_faults_gets_five_stars() {
+    let report = all_checks("good", &[]);
+    for check in report["checks"].as_array().unwrap() {
+        assert_eq!(check["verdict"], "pass", "{check:#}");
+    }
+    assert_eq!(report["rating"]["stars"], 5.0);
+    assert_eq!(report["notes"], serde_json::json!([]), "{report:#}");
+}
+
+#[test]
+fn a_lock_that_stays_behind_is_found() {
+    let report = all_checks("stale-lock", &["--only", "app-restart,app-data"]);
+    assert_eq!(verdict(&report, "app-restart"), "fail", "{report:#}");
+    let text = report.to_string();
+    assert!(text.contains("already running"), "{text}");
+    assert!(text.contains("--kill-at start+") || text.contains("--kill-at first+"), "{text}");
+}
+
+#[test]
+fn settings_that_are_cut_off_are_found() {
+    let report = all_checks("torn", &["--only", "app-restart"]);
+    assert_eq!(verdict(&report, "app-restart"), "fail", "{report:#}");
+    assert!(report.to_string().contains("damaged settings"), "{report:#}");
+}
+
+#[test]
+fn settings_that_are_silently_reset_are_found() {
+    let out = Project::new(&[]);
+    let bundle = out.dir.join("bundle");
+    let report =
+        all_checks("resets", &["--only", "app-restart,app-data", "--bundle", bundle.to_str().unwrap()]);
+    assert_eq!(verdict(&report, "app-restart"), "pass", "{report:#}");
+    assert_eq!(verdict(&report, "app-data"), "fail", "{report:#}");
+    assert!(report.to_string().contains("name = somebody"), "{report:#}");
+    let read = |version: &str| {
+        let home = bundle.join("app-data-1").join(version).join("~");
+        let dir = if cfg!(windows) { home.join("AppData/Roaming") } else { home };
+        std::fs::read_to_string(dir.join(".app_server/settings.json")).unwrap()
+    };
+    assert!(read("intact").contains("somebody"));
+    assert!(!read("broken").contains("starts"), "{}", read("broken"));
+    assert!(read("after-rerun").contains("nobody"));
+}
+
+#[test]
+fn trouble_with_a_second_instance_is_found() {
+    for (fault, expected) in [("gives-way", "fail"), ("clashes", "warn")] {
+        let report = all_checks(fault, &["--only", "app-twice"]);
+        assert_eq!(verdict(&report, "app-twice"), expected, "{fault}: {report:#}");
+    }
+}
+
 #[test]
 fn a_port_that_is_in_use_is_refused() {
     let taken = TcpListener::bind("127.0.0.1:0").unwrap();

@@ -1,19 +1,22 @@
 //! What the checks of apps work with: the place, the protection, and complete runs.
 
 use std::cell::Cell;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::guard::Guard;
 use super::options::AppOptions;
 use super::place::{Image, Place, real_folders};
-use super::process::{App, Launch};
-use super::ready::{Ready, port_is_open, stamp_before};
+use super::process::{self, App, Launch};
+use super::ready::{Ready, port_is_open, stamp};
 use super::session::{Session, Start, Stop};
-use crate::context::shell_complaint;
+use super::watch::Snapshot;
+use crate::context::{self, shell_complaint};
 use crate::error::{Error, Result};
 use crate::interrupt;
 use crate::options::Options;
 use crate::resolve::resolve_program;
+use crate::runner::{Exit, Finished, RunSpec};
 use crate::sandbox::Workspace;
 
 #[derive(Debug)]
@@ -29,15 +32,42 @@ pub struct Bench<'a> {
     images: Cell<u32>,
 }
 
+/// What is done with the app in a normal run.
+#[derive(Debug, Clone, Copy)]
+pub struct With {
+    /// Use it, as told by `--use`.
+    pub exercise: bool,
+    /// Check the result, as told by `--verify`.
+    pub verify: bool,
+}
+
+impl With {
+    pub const EVERYTHING: With = With { exercise: true, verify: true };
+    pub const NOTHING: With = With { exercise: false, verify: false };
+}
+
 /// A run without any disturbance.
 #[derive(Debug)]
 pub struct Cycle {
     pub start: Start,
     /// What went wrong after the start, e.g. the complaint of the `--verify` command.
-    pub problem: Option<String>,
+    trouble: Option<String>,
     /// Missing if the app was not running any more.
     pub stop: Option<Stop>,
     pub stderr: Vec<String>,
+    /// What it had printed when it was asked to stop.
+    pub output: Finished,
+    /// How long the `--use` command took.
+    pub use_time: Duration,
+    /// The files that changed until it was ready, while it was used, and while it stopped.
+    pub changes: [Vec<PathBuf>; 3],
+}
+
+impl Cycle {
+    /// What is wrong, to go after "the app". How it stopped is the business of a check.
+    pub fn problem(&self, app: &AppOptions) -> Option<String> {
+        self.start.problem(&app.ready).or_else(|| self.trouble.clone())
+    }
 }
 
 impl<'a> Bench<'a> {
@@ -79,15 +109,37 @@ impl<'a> Bench<'a> {
         self.place.save(&self.space.root().join(format!("image-{number}")))
     }
 
+    /// For copies of files that a bundle needs.
+    pub fn scratch(&self) -> &Path {
+        self.space.root()
+    }
+
+    /// To be called after every run that the app was part of.
+    pub fn check(&self) -> Result<()> {
+        self.guard.check()
+    }
+
     /// Starts the app with the files that are in place.
-    pub fn start(&self) -> Result<Session> {
-        let place = &self.place;
-        let name = self.options.command[0].to_string_lossy();
-        let path = resolve_program(&name, &place.work)
-            .ok_or_else(|| Error::msg(format!("command not found: {name}")))?;
+    pub fn start(&self, place: &Place) -> Result<Session> {
         if let Ready::Port(port) = self.app.ready {
             wait_until_free(port)?;
         }
+        let path = self.program(place)?;
+        process::refuse_if_open(&path)?;
+        self.launch(place, path)
+    }
+
+    /// Starts it again while it is running.
+    pub fn start_another(&self, place: &Place) -> Result<Session> {
+        self.launch(place, self.program(place)?)
+    }
+
+    fn program(&self, place: &Place) -> Result<PathBuf> {
+        let name = self.options.command[0].to_string_lossy();
+        resolve_program(&name, &place.work).ok_or_else(|| Error::msg(format!("command not found: {name}")))
+    }
+
+    fn launch(&self, place: &Place, path: PathBuf) -> Result<Session> {
         let launch = Launch {
             path,
             args: self.options.command[1..].to_vec(),
@@ -95,37 +147,54 @@ impl<'a> Bench<'a> {
             env: place.env(),
         };
         let file = self.app.ready.file(&place.work, &place.home).map(|path| {
-            let before = stamp_before(&path);
+            let before = stamp(&path);
             (path, before)
         });
         self.runs.set(self.runs.get() + 1);
         Ok(Session::new(App::start(&launch, &self.guard)?, &self.app.ready, file))
     }
 
-    /// Runs a shell command of the user next to the app. `Some` is a complaint.
-    pub fn shell(&self, what: &str, line: &str) -> Result<Option<String>> {
-        shell_complaint(what, line, &self.place.work, self.place.env(), self.options.timeout)
+    /// How a shell command of the user runs next to the app.
+    pub fn shell_spec(&self, line: &str) -> RunSpec {
+        context::shell_spec(line, &self.place.work, self.place.env(), self.options.timeout)
+    }
+
+    /// Runs one until its end. `Some` is a complaint.
+    pub fn shell(&self, place: &Place, what: &str, line: &str) -> Result<Option<String>> {
+        shell_complaint(what, line, &place.work, place.env(), self.options.timeout)
     }
 
     /// Starts the app, uses it and asks it to stop, with the files that are in place.
-    pub fn cycle(&self, patience: Duration) -> Result<Cycle> {
-        let mut session = self.start()?;
+    pub fn cycle(&self, place: &Place, patience: Duration, with: With) -> Result<Cycle> {
+        let snapshot = || Snapshot::take(place);
+        let begin = snapshot();
+        let mut session = self.start(place)?;
         let start = session.until_ready(patience)?;
-        let mut problem = None;
+        let mut trouble = None;
+        let mut use_time = Duration::ZERO;
+        let mut settled = None;
         if let Start::Ready(..) = start {
             if !session.settle()? {
-                problem = Some("ended by itself right after it was ready".to_owned());
+                trouble = Some("ended by itself right after it was ready".to_owned());
             }
-            for (what, line) in [("use", &self.app.exercise), ("verify", &self.options.verify)] {
-                if let (None, Some(line)) = (&problem, line) {
-                    problem = self.shell(what, line)?;
-                }
+            settled = Some(snapshot());
+            if let (None, true, Some(line)) = (&trouble, with.exercise, &self.app.exercise) {
+                let begun = Instant::now();
+                trouble = self.shell(place, "use", line)?;
+                use_time = begun.elapsed();
             }
-            if problem.is_none() && session.has_ended()? {
-                problem = Some("ended by itself while it was used".to_owned());
+            if let (None, true, Some(line)) = (&trouble, with.verify, &self.options.verify) {
+                trouble = self.shell(place, "verify", line)?;
+            }
+            if trouble.is_none() && session.has_ended()? {
+                trouble = Some("ended by itself while it was used".to_owned());
             }
         }
+        let settled = settled.unwrap_or_else(snapshot);
+        let used = snapshot();
         let stderr = session.stderr_tail(5);
+        let exit = session.app.exit()?.unwrap_or(Exit::Killed);
+        let output = session.finished(exit);
         let stop = if session.has_ended()? {
             session.app.kill()?;
             None
@@ -133,7 +202,8 @@ impl<'a> Bench<'a> {
             Some(session.stop(self.app.stop_timeout)?)
         };
         self.guard.check()?;
-        Ok(Cycle { start, problem, stop, stderr })
+        let changes = [begin.changes(&settled), settled.changes(&used), used.changes(&snapshot())];
+        Ok(Cycle { start, trouble, stop, stderr, output, use_time, changes })
     }
 }
 

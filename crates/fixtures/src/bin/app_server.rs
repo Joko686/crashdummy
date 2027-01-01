@@ -18,14 +18,36 @@ fn main() {
         "sleep" => return thread::sleep(Duration::from_secs(60)),
         _ => {}
     }
-    if fault == "deaf" {
-        ignore_requests_to_stop();
-    }
+    stop::listen();
     if fault == "never-ready" {
         println!("still starting");
         thread::sleep(Duration::from_secs(60));
     }
-    let store = Store::open();
+    let port: u16 = rest[0].parse().unwrap();
+    let store = Store::open(fault);
+    let lock = store.dir.join("running");
+    if fault == "stale-lock" {
+        if lock.exists() {
+            eprintln!("app_server is already running");
+            std::process::exit(1);
+        }
+        fs::write(&lock, "").unwrap();
+    }
+    if fault == "gives-way"
+        && let Ok(mut other) = TcpStream::connect(("127.0.0.1", port))
+    {
+        // Ends the first one and takes its place.
+        writeln!(other, "quit").unwrap();
+        thread::sleep(Duration::from_millis(200));
+    }
+    let listener = match TcpListener::bind(("127.0.0.1", port)) {
+        Ok(listener) => listener,
+        Err(error) if fault == "clashes" => panic!("{error}"),
+        Err(error) => {
+            eprintln!("cannot use port {port}: {error}");
+            std::process::exit(1);
+        }
+    };
     let mut settings = store.load();
     settings.starts += 1;
     store.save(&settings);
@@ -33,9 +55,14 @@ fn main() {
         leave_child();
     }
 
-    let listener = TcpListener::bind(("127.0.0.1", rest[0].parse().unwrap())).unwrap();
-    println!("listening on port {}", rest[0]);
-    for connection in listener.incoming().flatten() {
+    listener.set_nonblocking(true).unwrap();
+    println!("listening on port {port}");
+    while !stop::requested() || fault == "deaf" {
+        let Ok((connection, _)) = listener.accept() else {
+            thread::sleep(Duration::from_millis(2));
+            continue;
+        };
+        connection.set_nonblocking(false).unwrap();
         let mut line = String::new();
         // Somebody may only look whether the port is open.
         if BufReader::new(&connection).read_line(&mut line).is_err() {
@@ -46,10 +73,12 @@ fn main() {
             store.save(&settings);
             let _ = (&connection).write_all(b"saved\n");
         }
-        if fault == "quits" {
+        if fault == "quits" || line.trim() == "quit" {
             return;
         }
     }
+    store.save(&settings);
+    let _ = fs::remove_file(lock);
 }
 
 fn change_name(port: &str, name: &str) {
@@ -76,22 +105,39 @@ fn leave_child() {
     command.spawn().unwrap();
 }
 
-#[cfg(windows)]
-fn ignore_requests_to_stop() {
-    unsafe extern "system" {
-        fn SetConsoleCtrlHandler(handler: *const core::ffi::c_void, add: i32) -> i32;
-    }
-    unsafe { SetConsoleCtrlHandler(core::ptr::null(), 1) };
-}
+/// Ctrl-C and `SIGTERM` only set a flag, so that there is time to save.
+mod stop {
+    use std::sync::atomic::{AtomicBool, Ordering};
 
-#[cfg(unix)]
-fn ignore_requests_to_stop() {
-    unsafe extern "C" {
-        fn signal(number: i32, handler: usize) -> usize;
+    static REQUESTED: AtomicBool = AtomicBool::new(false);
+
+    pub fn requested() -> bool {
+        REQUESTED.load(Ordering::Relaxed)
     }
-    const SIGTERM: i32 = 15;
-    const SIG_IGN: usize = 1;
-    unsafe { signal(SIGTERM, SIG_IGN) };
+
+    #[cfg(windows)]
+    pub fn listen() {
+        unsafe extern "system" {
+            fn SetConsoleCtrlHandler(handler: unsafe extern "system" fn(u32) -> i32, add: i32) -> i32;
+        }
+        unsafe extern "system" fn on_event(_: u32) -> i32 {
+            REQUESTED.store(true, Ordering::Relaxed);
+            1
+        }
+        unsafe { SetConsoleCtrlHandler(on_event, 1) };
+    }
+
+    #[cfg(unix)]
+    pub fn listen() {
+        unsafe extern "C" {
+            fn signal(number: i32, handler: extern "C" fn(i32)) -> usize;
+        }
+        extern "C" fn on_signal(_: i32) {
+            REQUESTED.store(true, Ordering::Relaxed);
+        }
+        const SIGTERM: i32 = 15;
+        unsafe { signal(SIGTERM, on_signal) };
+    }
 }
 
 struct Settings {
@@ -99,27 +145,31 @@ struct Settings {
     starts: u32,
 }
 
+/// Faults: `torn` and `resets` write slowly and in place. If the file is damaged, `torn`
+/// does not start, and `resets` goes on with the defaults without a word.
 struct Store {
     dir: PathBuf,
+    careless: bool,
+    forgiving: bool,
 }
 
 impl Store {
-    fn open() -> Self {
+    fn open(fault: &str) -> Self {
         let base = if cfg!(windows) { env::var_os("APPDATA") } else { env::var_os("HOME") };
         let dir = PathBuf::from(base.unwrap()).join(".app_server");
         fs::create_dir_all(&dir).unwrap();
-        Store { dir }
+        Store { dir, careless: matches!(fault, "torn" | "resets"), forgiving: fault == "resets" }
     }
 
     fn load(&self) -> Settings {
-        let Ok(text) = fs::read_to_string(self.dir.join("settings.json")) else {
-            return Settings { name: "nobody".to_owned(), starts: 0 };
-        };
+        let new = || Settings { name: "nobody".to_owned(), starts: 0 };
+        let Ok(text) = fs::read_to_string(self.dir.join("settings.json")) else { return new() };
         let value = |key: &str| {
-            let (_, rest) = text.split_once(&format!("\"{key}\": ")).expect("damaged settings");
-            rest.split([',', '\n']).next().unwrap().trim_matches('"').to_owned()
+            let (_, rest) = text.split_once(&format!("\"{key}\": "))?;
+            Some(rest.split_once([',', '\n'])?.0.trim_matches('"').to_owned())
         };
-        Settings { name: value("name"), starts: value("starts").parse().unwrap() }
+        let known = || Some(Settings { name: value("name")?, starts: value("starts")?.parse().ok()? });
+        known().unwrap_or_else(|| if self.forgiving { new() } else { panic!("damaged settings") })
     }
 
     fn save(&self, settings: &Settings) {
@@ -128,8 +178,24 @@ impl Store {
             "{{\n  \"language\": \"en\",\n  \"theme\": \"dark\",\n  \"volume\": 70,\n  \
              \"name\": \"{name}\",\n  \"starts\": {starts}\n}}\n"
         );
+        let file = self.dir.join("settings.json");
+        if self.careless {
+            let mut out = fs::File::create(file).unwrap();
+            let (first, second) = text.split_at(text.len() / 2);
+            out.write_all(first.as_bytes()).unwrap();
+            thread::sleep(Duration::from_millis(40));
+            out.write_all(second.as_bytes()).unwrap();
+            return;
+        }
         let new = self.dir.join("settings.json.new");
         fs::write(&new, text).unwrap();
-        fs::rename(&new, self.dir.join("settings.json")).unwrap();
+        // Scanners may hold the file for a moment.
+        for _ in 0..50 {
+            if fs::rename(&new, &file).is_ok() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        panic!("cannot save");
     }
 }
