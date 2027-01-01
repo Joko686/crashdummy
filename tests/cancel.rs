@@ -59,6 +59,17 @@ impl Stopped {
 const CRASHDUMMY: &str = env!("CARGO_BIN_EXE_crashdummy");
 
 #[test]
+fn a_test_ends_with_the_program_that_started_it() {
+    let stopped = Stopped::new();
+    let mut command = stopped.command(&fixture("starts_command"));
+    command.args([CRASHDUMMY, "--progress", "json", "--"]).arg(fixture("sleeps"));
+    let mut parent = stopped.start(&mut command);
+    parent.kill().unwrap();
+    parent.wait().unwrap();
+    stopped.wait_for(|| stopped.workspaces() == 0, "the workspace was not removed");
+}
+
+#[test]
 fn the_next_test_cleans_up_after_a_forced_end() {
     let stopped = Stopped::new();
     let mut killed = stopped.start(stopped.command(Path::new(CRASHDUMMY)).arg("--").arg(fixture("sleeps")));

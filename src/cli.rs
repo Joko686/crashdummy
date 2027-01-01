@@ -129,6 +129,8 @@ pub struct Cli {
     pub badge: Option<PathBuf>,
 
     /// Report the progress on stderr for another program, one JSON object per line
+    ///
+    /// The test also stops when that program ends.
     #[arg(long, value_enum, value_name = "FORMAT")]
     pub progress: Option<ProgressFormat>,
 

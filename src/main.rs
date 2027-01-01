@@ -64,6 +64,7 @@ fn run(cli: &Cli) -> crashdummy::Result<u8> {
 
 fn test(cli: &Cli, scenarios: &[&dyn Scenario]) -> crashdummy::Result<Report> {
     if cli.progress == Some(ProgressFormat::Json) {
+        interrupt::watch_parent();
         return engine::run(&cli.options(), scenarios, &Events::default());
     }
     if !io::stderr().is_terminal() {
