@@ -21,6 +21,8 @@ CI runs the same on Linux, macOS and Windows.
 | `scenarios` | the checks, one module each |
 | `model` | the report; every output format is rendered from it |
 | `ui` | terminal, HTML, SVG and badge; `layout` is shared by terminal and SVG |
+| `app::guard` | keeps an app from writing outside its test directory, and proves it first |
+| `app::process` | starts an app under the guard and ends it with everything it started |
 | `pty` | runs a command with its output on a terminal |
 
 ## Adding a check

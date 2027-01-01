@@ -4,6 +4,7 @@
 //! runs ([`baseline`]), hands a [`context::Context`] to each [`scenario::Scenario`] and
 //! collects everything in a [`model::Report`], which [`ui`] renders.
 
+pub mod app;
 pub mod baseline;
 pub mod cli;
 pub mod context;
@@ -27,5 +28,7 @@ mod shorten;
 mod stale;
 pub mod tree;
 pub mod ui;
+#[cfg(windows)]
+mod winproc;
 
 pub use error::{Error, Result};

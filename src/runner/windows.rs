@@ -9,18 +9,21 @@ use std::os::windows::process::CommandExt;
 use std::process::{Child, Command, ExitStatus};
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{ERROR_INVALID_PARAMETER, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
 };
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-    JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation, QueryInformationJobObject,
-    SetInformationJobObject, TerminateJobObject,
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_BASIC_PROCESS_ID_LIST,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicAccountingInformation, JobObjectBasicProcessIdList,
+    JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
+    TerminateJobObject,
 };
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, CREATE_SUSPENDED, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
+    CREATE_NO_WINDOW, CREATE_SUSPENDED, OpenProcess, OpenThread, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW, ResumeThread, THREAD_SUSPEND_RESUME,
+    WaitForSingleObject,
 };
 
 use super::Exit;
@@ -126,6 +129,30 @@ fn resume(handle: BorrowedHandle, process: u32) -> io::Result<()> {
     Err(io::Error::other("the new process has no thread"))
 }
 
+/// The file name of a running process, or `None` if it has ended.
+fn name(id: u32) -> Option<String> {
+    // SAFETY: the handle is checked and then owned; the buffer is as long as it says.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, 0, id);
+        if handle.is_null() {
+            // Ended in the meantime, or protected, which still means that it is there.
+            let gone = io::Error::last_os_error().raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32);
+            return (!gone).then(|| format!("process {id}"));
+        }
+        let process = OwnedHandle::from_raw_handle(handle);
+        if WaitForSingleObject(process.as_raw_handle(), 0) == WAIT_OBJECT_0 {
+            return None;
+        }
+        let mut buffer = [0u16; 1024];
+        let mut length = buffer.len() as u32;
+        if QueryFullProcessImageNameW(process.as_raw_handle(), 0, buffer.as_mut_ptr(), &mut length) == 0 {
+            return Some(format!("process {id}"));
+        }
+        let path = String::from_utf16_lossy(&buffer[..length as usize]);
+        Some(path.rsplit('\\').next().unwrap_or(&path).to_owned())
+    }
+}
+
 pub fn exit(status: ExitStatus) -> Exit {
     Exit::Code(status.code().unwrap_or(-1))
 }
@@ -165,6 +192,36 @@ impl Tree {
         let deadline = Instant::now() + Duration::from_secs(2);
         while self.active_processes() > 0 && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Id and name of every process in the job that has not ended.
+    pub fn processes(&self) -> Vec<(u32, String)> {
+        let mut room = 64;
+        loop {
+            // Two counters, then the ids; all as wide as a pointer after the counters.
+            let mut buffer = vec![0usize; 1 + room];
+            // SAFETY: pointer and size describe `buffer`, which outlives the call.
+            let known = unsafe {
+                QueryInformationJobObject(
+                    self.job.as_raw_handle(),
+                    JobObjectBasicProcessIdList,
+                    buffer.as_mut_ptr().cast(),
+                    size_of_val(&buffer[..]) as u32,
+                    std::ptr::null_mut(),
+                )
+            };
+            // SAFETY: the buffer begins with this struct.
+            let list = unsafe { &*buffer.as_ptr().cast::<JOBOBJECT_BASIC_PROCESS_ID_LIST>() };
+            let (all, listed) = (list.NumberOfAssignedProcesses, list.NumberOfProcessIdsInList as usize);
+            if all as usize > listed && room < 1 << 16 {
+                room *= 4;
+                continue;
+            }
+            if known == 0 {
+                return Vec::new();
+            }
+            return buffer[1..=listed].iter().filter_map(|&id| Some((id as u32, name(id as u32)?))).collect();
         }
     }
 
