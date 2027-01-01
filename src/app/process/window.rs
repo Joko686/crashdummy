@@ -3,6 +3,7 @@
 use std::io;
 use std::os::windows::ffi::OsStringExt;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
@@ -10,8 +11,9 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
 };
 use windows_sys::Win32::System::StationsAndDesktops::SetThreadDesktop;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GW_OWNER, GWL_EXSTYLE, GetClassNameW, GetWindow, GetWindowLongW, GetWindowTextW,
-    GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE, WS_EX_TOOLWINDOW,
+    EnumWindows, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetWindow, GetWindowLongW, GetWindowTextW,
+    GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE, WS_CAPTION, WS_DISABLED,
+    WS_EX_TOOLWINDOW, WS_VISIBLE,
 };
 
 use super::Window;
@@ -21,31 +23,66 @@ use crate::runner::platform::process_path;
 /// The class of message boxes and other standard dialogs.
 const DIALOG: &str = "#32770";
 
+/// How long dialogs may take to close.
+const DIALOGS: Duration = Duration::from_secs(3);
+
 /// The main windows of these processes, as a user would see them. `close` also asks them to
-/// close, like a click on the cross.
+/// close, like a click on the cross. If a dialog blocks them, such as a welcome, that goes
+/// first. Dialogs that only open because of the request stay, since they may matter.
 pub fn windows(desktop: &Desktop, processes: &[u32], close: bool) -> Vec<Window> {
     // The pointer itself may not go to another thread.
     let desktop = desktop.handle() as usize;
     std::thread::scope(|scope| {
         // A thread sees the windows of one desktop, and only a new one can choose which.
         let found = scope.spawn(move || {
-            let mut all: Vec<HWND> = Vec::new();
-            // SAFETY: the desktop stays open while the caller holds it; `collect` gets the
-            // pointer to `all` only during the call.
-            unsafe {
-                if SetThreadDesktop(desktop as _) == 0 {
-                    return Vec::new();
-                }
-                EnumWindows(Some(collect), (&raw mut all) as LPARAM);
+            // SAFETY: the desktop stays open while the caller holds it.
+            if unsafe { SetThreadDesktop(desktop as _) } == 0 {
+                return Vec::new();
             }
-            all.into_iter().filter_map(|window| look_at(window, processes, close)).collect()
+            let until = Instant::now() + DIALOGS;
+            while close && close_blocking_dialogs(processes) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            all().into_iter().filter_map(|window| look_at(window, processes, close)).collect()
         });
         found.join().unwrap_or_default()
     })
 }
 
+/// All windows on the desktop of this thread, except for those inside others.
+fn all() -> Vec<HWND> {
+    let mut all: Vec<HWND> = Vec::new();
+    // SAFETY: `collect` gets the pointer to `all` only during the call.
+    unsafe { EnumWindows(Some(collect), (&raw mut all) as LPARAM) };
+    all
+}
+
+/// Asks the dialogs of blocked windows to close. `false` if no window is blocked by one.
+fn close_blocking_dialogs(processes: &[u32]) -> bool {
+    let mut any = false;
+    for dialog in all() {
+        // SAFETY: these calls accept windows that do not exist any more.
+        unsafe {
+            let mut process = 0;
+            GetWindowThreadProcessId(dialog, &mut process);
+            let owner = GetWindow(dialog, GW_OWNER);
+            let has = |window, style| GetWindowLongW(window, GWL_STYLE) as u32 & style == style;
+            if processes.contains(&process)
+                && !owner.is_null()
+                && has(owner, WS_DISABLED | WS_VISIBLE)
+                && has(dialog, WS_CAPTION | WS_VISIBLE)
+                && !has(dialog, WS_DISABLED)
+            {
+                PostMessageW(dialog, WM_CLOSE, 0, 0);
+                any = true;
+            }
+        }
+    }
+    any
+}
+
 unsafe extern "system" fn collect(window: HWND, all: LPARAM) -> i32 {
-    // SAFETY: `windows` passes a pointer to its list, which nobody else uses meanwhile.
+    // SAFETY: `all` passes a pointer to its list, which nobody else uses meanwhile.
     unsafe { (*(all as *mut Vec<HWND>)).push(window) };
     1
 }

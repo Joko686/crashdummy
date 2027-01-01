@@ -90,7 +90,8 @@ command repeats it with `--kill-at stop+5`, which means 5 ms after it was asked 
 
 ## How it is asked to stop
 
-On Windows, crashdummy closes the main window, like a click on the cross. An app without one
+On Windows, crashdummy closes the main window, like a click on the cross. If a dialog
+blocks that window, such as a welcome, the dialog goes first. An app without a window
 gets Ctrl-C in its console. On Linux and macOS it gets `SIGTERM`. After ten seconds
 (`--stop-timeout`), everything that is left is ended by force.
 
@@ -98,6 +99,9 @@ gets Ctrl-C in its console. On Linux and macOS it gets `SIGTERM`. After ten seco
 
 - Apps made with Electron, and browsers based on Chromium, do not start under the
   protection on Windows. crashdummy then says so and gives no rating.
+- Nor do programs that open named pipes of their own with the usual rights. Apache does that,
+  and so does Node.js when it starts other programs. Windows does not let a protected
+  program open such a pipe, even if it has just created it.
 - An app that insists on writing outside its home directory, or to the registry, may not
   start either.
 - What an app keeps only in memory until it ends is lost by every kill. crashdummy does not

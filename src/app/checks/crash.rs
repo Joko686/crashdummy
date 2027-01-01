@@ -107,7 +107,10 @@ impl Check for KeepsData {
         let mut findings = serious.findings(bench.options, DATA, &of);
         findings.extend(slight.findings(bench.options, DATA, &of));
         Ok(match (bad, odd) {
-            (0, 0) => Outcome::pass(format!("{} intact after {of}", normal.expected.text())),
+            (0, 0) => {
+                let untouched = if normal.writes() { "" } else { "; the app itself saved nothing" };
+                Outcome::pass(format!("{} intact after {of}{untouched}", normal.expected.text()))
+            }
             (0, _) => Outcome::warn(format!("some entries were lost after {odd} of {of}"), findings),
             _ => Outcome::fail(format!("settings or files were lost after {bad} of {of}"), findings),
         })
