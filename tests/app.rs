@@ -148,7 +148,12 @@ fn a_lock_that_stays_behind_is_found() {
     assert_eq!(verdict(&report, "app-restart"), "fail", "{report:#}");
     let text = report.to_string();
     assert!(text.contains("already running"), "{text}");
-    assert!(text.contains("--kill-at start+") || text.contains("--kill-at first+"), "{text}");
+    // Which kills hit depends on how fast the computer is, but each belongs to a phase.
+    let (_, moments) = text.split_once("--kill-at ").unwrap();
+    assert!(
+        ["first+", "start+", "idle+", "use+", "stop+"].iter().any(|phase| moments.starts_with(phase)),
+        "{text}"
+    );
 }
 
 #[test]
