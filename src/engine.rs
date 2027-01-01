@@ -118,7 +118,7 @@ pub(crate) fn finish(
     observer: &dyn Observer,
 ) -> Result<Report> {
     if let Some(dir) = &options.bundle
-        && let Err(error) = bundle::write(dir, &report, options, space)
+        && let Err(error) = bundle::write(dir, &mut report, options, space)
     {
         if matches!(error, Error::Interrupted) {
             return Err(error);
@@ -147,6 +147,7 @@ pub(crate) fn report(
         rating,
         checks,
         notes,
+        bundle: None,
         runs,
         duration_ms: started.elapsed().as_millis() as u64,
     }

@@ -84,6 +84,7 @@ pub(crate) mod sample {
             summary: "killed after 993 ms: package.json is empty instead of 49 bytes long".into(),
             details: vec!["seen in 1 of 10 kills".into()],
             reproduce: format!("crashdummy --only {id} -- tool \"a & b\""),
+            folder: None,
             evidence: None,
         };
         let bad = matches!(verdict, Verdict::Warn | Verdict::Fail);
@@ -127,6 +128,7 @@ pub(crate) mod sample {
             rating: rate(&checks),
             checks,
             notes: vec!["a note".into()],
+            bundle: None,
             runs: 61,
             duration_ms: 61_000,
         }

@@ -58,8 +58,9 @@ pub fn has_findings(report: &Report) -> bool {
     report.checks.iter().any(|check| !check.findings.is_empty())
 }
 
-/// Writes the bundle if there is a finding. Must run while the workspace exists.
-pub fn write(dir: &Path, report: &Report, options: &Options, space: &Workspace) -> Result<()> {
+/// Writes the bundle if there is a finding, and names its folders in the report. Must run
+/// while the workspace exists.
+pub fn write(dir: &Path, report: &mut Report, options: &Options, space: &Workspace) -> Result<()> {
     if !has_findings(report) {
         return Ok(());
     }
@@ -76,8 +77,20 @@ pub fn write(dir: &Path, report: &Report, options: &Options, space: &Workspace) 
     });
     if written.is_err() {
         remove_tree(&temporary);
+        return written;
     }
-    written
+    report.bundle = Some(target.display().to_string());
+    for check in &mut report.checks {
+        for (number, finding) in check.findings.iter_mut().enumerate() {
+            finding.folder = Some(target.join(folder(check.id, number)).display().to_string());
+        }
+    }
+    Ok(())
+}
+
+/// The name of the folder for a finding, counted from 0.
+fn folder(check: &str, number: usize) -> String {
+    format!("{check}-{}", number + 1)
 }
 
 struct Bundle {
@@ -103,7 +116,7 @@ impl Bundle {
         let mut folders = Vec::new();
         for check in &report.checks {
             for (number, finding) in check.findings.iter().enumerate() {
-                let folder = format!("{}-{}", check.id, number + 1);
+                let folder = folder(check.id, number);
                 self.finding(&folder, check, finding, &repeat)?;
                 folders.push((folder, self.scrub.text(&finding.summary)));
             }
