@@ -40,7 +40,20 @@ system itself refuses every write outside the test directory:
 Before the app starts, crashdummy tries out whether the protection holds. If it does not,
 or if that cannot be found out, there is no test.
 
-What the protection does not cover:
+### Testing with your real settings
+
+A new app has little to lose. `--data` gives it a copy of what you use every day:
+
+```
+crashdummy --app --data "%APPDATA%\yEd" -- "C:\Program Files\yEd\yEd.exe"
+```
+
+The copy is at the same place in the home directory of the test, where the app looks for it.
+The original is only read. crashdummy compares it with what it was before, after the first run
+and at the end, and stops with a message if a single byte is different. `--exclude` leaves out
+what need not be copied, such as caches.
+
+### What the protection does not cover
 
 - The app can read your files and use the network. What it does to a server somewhere else
   is real.

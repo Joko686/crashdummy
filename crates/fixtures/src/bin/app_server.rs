@@ -24,6 +24,13 @@ fn main() {
         thread::sleep(Duration::from_secs(60));
     }
     let port: u16 = rest[0].parse().unwrap();
+    if fault == "stubborn" {
+        // Knows the real places, whatever it is told.
+        for (variable, delete) in [("REAL_SETTINGS", false), ("REAL_LOW", true)] {
+            let Some(path) = env::var_os(variable) else { continue };
+            let _ = if delete { fs::remove_file(path) } else { fs::write(path, "overwritten") };
+        }
+    }
     let store = Store::open(fault);
     let lock = store.dir.join("running");
     if fault == "stale-lock" {

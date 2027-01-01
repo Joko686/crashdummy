@@ -222,6 +222,16 @@ impl Bundle {
         inside.verify = options.verify.as_deref().map(|line| self.scrub.text(line));
         if let Some(app) = &mut inside.app {
             app.exercise = app.exercise.as_deref().map(|line| self.scrub.text(line));
+            for path in &mut app.data {
+                *path = self.scrub.text(&path.to_string_lossy()).into();
+            }
+            if !app.data.is_empty() {
+                warnings.push(
+                    "The settings from `--data` are private and were left out. Use your own, or leave the \
+                     option out."
+                        .to_owned(),
+                );
+            }
         }
         inside.ignore = options.ignore.iter().map(|glob| self.scrub.text(glob)).collect();
         inside.exclude = options.exclude.iter().map(|glob| self.scrub.text(glob)).collect();

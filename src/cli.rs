@@ -1,7 +1,7 @@
 //! Command line of crashdummy itself.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use clap::{ArgGroup, Parser, ValueEnum};
@@ -122,6 +122,13 @@ pub struct Cli {
     /// Shell command that uses the app as soon as it is ready, e.g. to change a setting
     #[arg(long = "use", value_name = "COMMAND", requires = "apps")]
     pub exercise: Option<String>,
+
+    /// Give the app a copy of these settings of yours (repeatable), a file or directory
+    ///
+    /// The copy is at the same place in the home directory of the test. The original is not
+    /// changed, which is checked at the end.
+    #[arg(long, value_name = "PATH", requires = "apps")]
+    pub data: Vec<PathBuf>,
 
     /// How long an app may take to end after it was asked to, in seconds
     #[arg(long, value_name = "SECONDS", default_value_t = 10, requires = "apps", value_parser = clap::value_parser!(u64).range(1..=3600))]
@@ -244,6 +251,7 @@ impl Cli {
             options.app = Some(AppOptions {
                 ready,
                 exercise: self.exercise.clone(),
+                data: self.data.iter().map(|path| at_home(path)).collect(),
                 stop_timeout: Duration::from_secs(self.stop_timeout),
             });
         }
@@ -253,6 +261,14 @@ impl Cli {
             return Err(Error::msg(format!("--kill-at {kill} is only for apps, with --app or --ready")));
         }
         Ok(options)
+    }
+}
+
+/// `~/x` as it is meant, since not every shell replaces it for programs.
+fn at_home(path: &Path) -> PathBuf {
+    match (path.strip_prefix("~"), std::env::home_dir()) {
+        (Ok(inside), Some(home)) => home.join(inside),
+        _ => path.to_owned(),
     }
 }
 

@@ -4,6 +4,7 @@ use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use super::data::{self, Original};
 use super::guard::Guard;
 use super::options::AppOptions;
 use super::place::{Image, Place, real_folders};
@@ -26,8 +27,13 @@ pub struct Bench<'a> {
     space: &'a Workspace,
     guard: Guard,
     pub place: Place,
-    /// Before the app was ever started.
+    /// Before the app was ever started, with the copies from `--data`.
     pub unused: Image,
+    /// The same without them.
+    pub blank: Image,
+    originals: Vec<Original>,
+    /// Things worth telling the user about the copies.
+    pub notes: Vec<String>,
     runs: Cell<u32>,
     images: Cell<u32>,
 }
@@ -85,7 +91,11 @@ impl<'a> Bench<'a> {
         let mut real = real_folders();
         real.push(space.source().to_owned());
         let guard = Guard::new(&outer, &real)?;
+        let blank = Image::unused(space.seed(), space.root().join("blank"))?;
         let unused = Image::unused(space.seed(), space.root().join("home"))?;
+        let mut notes = Vec::new();
+        let bring = |path: &PathBuf| data::bring(path, &unused.home, options, &mut notes);
+        let originals = app.data.iter().map(bring).collect::<Result<Vec<_>>>()?;
         Ok(Bench {
             options,
             app,
@@ -93,6 +103,9 @@ impl<'a> Bench<'a> {
             guard,
             place: Place::new(&outer, space.leaf()),
             unused,
+            blank,
+            originals,
+            notes,
             runs: Cell::new(0),
             images: Cell::new(0),
         })
@@ -117,6 +130,11 @@ impl<'a> Bench<'a> {
     /// To be called after every run that the app was part of.
     pub fn check(&self) -> Result<()> {
         self.guard.check()
+    }
+
+    /// `Err` if the user's own settings are not exactly as they were.
+    pub fn check_originals(&self) -> Result<()> {
+        self.originals.iter().try_for_each(Original::check)
     }
 
     /// Starts the app with the files that are in place.
