@@ -215,8 +215,8 @@ fn hint(bench: &Bench, start: &Start) -> Option<String> {
         "this is an Electron app, and those do not start while the system protects your files from them"
             .to_owned()
     } else if cfg!(windows) {
-        "the app cannot write outside its test directory; one that insists on that, or on opening named \
-         pipes of its own, does not start here"
+        "the app cannot write outside its test directory or to the registry, nor open named pipes of its \
+         own; one that insists on that does not start here"
             .to_owned()
     } else {
         "the app cannot write outside its test directory; one that insists on that does not start here"

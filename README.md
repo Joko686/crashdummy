@@ -64,8 +64,8 @@ crashdummy --ready port:8000 -- python -m http.server 8000
 ```
 
 They are killed while they start, are used and stop, and have to come back with all their
-data. They get a home directory of their own, and the system refuses every write outside of it, so
-your real settings stay as they are. [How that works, and its limits](docs/apps.md).
+data. They get a home directory of their own, and the system refuses every write outside of
+it, so your real settings stay as they are. [How that works, and its limits](docs/apps.md).
 
 ## Checks
 
@@ -166,6 +166,15 @@ Results on Windows 11, from six test runs each:
 
 These are moments of about a millisecond, and all three are fine programs. The point is that
 writing a file safely is easy to forget, everywhere.
+
+Apps and servers, also on Windows 11:
+
+| Program | Runs | Stars | What happened |
+| --- | --- | --- | --- |
+| 7-Zip File Manager (26.06) | 3 | 5.0 every time | all six checks passed; it keeps its settings in the registry, which is not tested |
+| `python -m http.server` (3.11.9) | 3 | 5.0 every time | all six checks passed; it saves nothing, so there was nothing to lose |
+| yEd (3.25.1, `--kills 4`) | 1 | 3.0 | a kill while it stops can leave an empty `history.xml`, and then yEd does not open its window any more. Seen after 1 of 6 kills, and after 2 of 5 in a second, targeted run |
+| Apache (2.4.58) | 3 | not rated | does not start under the protection, because it opens a named pipe |
 
 ## Limits
 
