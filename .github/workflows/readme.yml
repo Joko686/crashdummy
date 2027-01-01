@@ -24,6 +24,6 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build --locked
-      - uses: Joko686/redtape@c058a4131524e38903dfe49c37a5512616f2143a # v0.1.0
+      - uses: Joko686/redtape@2635312bb835d3f7d1b22d307f0049955bd5bf1d # v0.1.1
         with:
           path: target/debug
