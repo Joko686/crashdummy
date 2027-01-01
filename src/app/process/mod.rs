@@ -71,15 +71,24 @@ impl Asked {
 }
 
 /// `Err` if this is a desktop app that the user has open right now.
-pub fn refuse_if_open(program: &std::path::Path) -> Result<()> {
+///
+/// Once the app has run here, this waits for a moment: Windows may still be busy with the
+/// end of the last run, mostly if that one used a lot of memory.
+pub fn refuse_if_open(program: &std::path::Path, has_run: bool) -> Result<()> {
     #[cfg(windows)]
-    if window::is_open_already(program) {
+    let until = Instant::now() + if has_run { LONGEST_END } else { Duration::ZERO };
+    #[cfg(windows)]
+    while window::is_open_already(program) {
+        if Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+            continue;
+        }
         return Err(Error::msg(format!(
             "{} is already running; close it first, so that the test cannot disturb it",
             program.display()
         )));
     }
-    let _ = program;
+    let _ = (program, has_run);
     Ok(())
 }
 

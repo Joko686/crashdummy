@@ -143,7 +143,7 @@ impl<'a> Bench<'a> {
             wait_until_free(port)?;
         }
         let path = self.program(place)?;
-        process::refuse_if_open(&path)?;
+        process::refuse_if_open(&path, self.runs.get() > 0)?;
         self.launch(place, path)
     }
 
