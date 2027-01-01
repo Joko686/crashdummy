@@ -5,6 +5,7 @@ use super::problems::{Problem, Problems};
 use super::strike::{self, Strike};
 use crate::context::Context;
 use crate::error::Result;
+use crate::evidence::{self, Run, Seen};
 use crate::model::{Group, Severity};
 use crate::sandbox::Sandbox;
 use crate::scenario::{Info, Outcome, Scenario};
@@ -49,8 +50,8 @@ impl Scenario for Torn {
         let mut unknown = Problems::default();
         let tally = strike::each(ctx, |strike| {
             let (bad, odd) = inspect(ctx, &strike.sandbox, &original)?.into_iter().partition(|d| d.torn);
-            torn.attempt(problems(strike, bad));
-            unknown.attempt(problems(strike, odd));
+            torn.attempt(problems(ctx, strike, bad));
+            unknown.attempt(problems(ctx, strike, odd));
             Ok(if torn.is_clear() { ControlFlow::Break(()) } else { ControlFlow::Continue(()) })
         })?;
         ctx.discard(&original);
@@ -83,8 +84,19 @@ pub(super) fn compared(ctx: &Context) -> &'static str {
     if ctx.options().ignore.is_empty() { "" } else { "compared " }
 }
 
-fn problems(strike: &Strike, damages: Vec<Damage>) -> Vec<Problem> {
+fn problems(ctx: &Context, strike: &Strike, damages: Vec<Damage>) -> Vec<Problem> {
+    let seen = |path: &str| {
+        if !evidence::wanted(ctx) {
+            return Seen::default();
+        }
+        Seen {
+            moment: Some(strike.millis()),
+            runs: vec![Run::new("the killed run", &strike.run)],
+            files: vec![evidence::compare(ctx, &strike.sandbox.work, path)],
+        }
+    };
     let problem = |damage: Damage| Problem {
+        seen: seen(&damage.path),
         summary: format!("{}: {} is {}", strike.when(), damage.path, damage.what),
         key: damage.path,
         details: strike.caution().into_iter().collect(),

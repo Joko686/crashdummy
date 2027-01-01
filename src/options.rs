@@ -29,6 +29,8 @@ pub struct Options {
     /// Accept arguments that name the original directory.
     pub allow_outside: bool,
     pub limits: Limits,
+    /// Where to write a folder per finding.
+    pub bundle: Option<PathBuf>,
 }
 
 impl Options {
@@ -49,6 +51,7 @@ impl Options {
             keep: false,
             allow_outside: false,
             limits: Limits { bytes: 500_000_000, entries: 50_000 },
+            bundle: None,
         }
     }
 

@@ -190,26 +190,8 @@ pub struct Normaliser {
 
 impl Normaliser {
     pub fn new(sandbox: &Sandbox) -> Self {
-        let mut spellings = Vec::new();
-        for path in [&sandbox.work, &sandbox.outer] {
-            let native = path.to_string_lossy().into_owned();
-            if cfg!(windows) {
-                let forward = native.replace('\\', "/");
-                spellings.push(native.replace('\\', r"\\"));
-                if let Some((drive, rest)) = forward.split_once(':') {
-                    // The spelling used by Git Bash and other MSYS programs.
-                    spellings.push(format!("/{}{rest}", drive.to_lowercase()));
-                }
-                spellings.push(forward);
-            }
-            spellings.push(native);
-        }
-        // As in `file:` addresses and JSON files.
-        let encoded: Vec<String> = spellings
-            .iter()
-            .flat_map(|text| [percent(text, ""), percent(text, "!'()*"), unicode_escapes(text)])
-            .collect();
-        spellings.extend(encoded);
+        let spellings: Vec<String> =
+            [&sandbox.work, &sandbox.outer].into_iter().flat_map(|path| spellings(path)).collect();
         let mut needles: Vec<Vec<u8>> = spellings.into_iter().map(String::into_bytes).collect();
         // The longest match wins; sorting by content as well brings equal ones together.
         needles.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
@@ -250,6 +232,31 @@ impl Normaliser {
         }
         at
     }
+}
+
+/// Every way a program may write this path.
+pub(crate) fn spellings(path: &Path) -> Vec<String> {
+    let native = path.to_string_lossy().into_owned();
+    let mut spellings = Vec::new();
+    if cfg!(windows) {
+        let forward = native.replace('\\', "/");
+        spellings.push(native.replace('\\', r"\\"));
+        if let Some((drive, rest)) = forward.split_once(':') {
+            // The spelling used by Git Bash and other MSYS programs.
+            spellings.push(format!("/{}{rest}", drive.to_lowercase()));
+        }
+        spellings.push(forward);
+    }
+    spellings.push(native);
+    // As in `file:` addresses and JSON files.
+    let encoded: Vec<String> = spellings.iter().flat_map(|text| encodings(text)).collect();
+    spellings.extend(encoded);
+    spellings
+}
+
+/// Percent-encoded and JSON-escaped.
+pub(crate) fn encodings(text: &str) -> [String; 3] {
+    [percent(text, ""), percent(text, "!'()*"), unicode_escapes(text)]
 }
 
 /// `C:/a b` as `C:/a%20b`. Programs disagree about some characters, which stay if they

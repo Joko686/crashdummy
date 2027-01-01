@@ -6,11 +6,13 @@
 
 pub mod app;
 pub mod baseline;
+pub mod bundle;
 pub mod cli;
 pub mod context;
 pub mod crash;
 pub mod engine;
 pub mod error;
+pub mod evidence;
 pub mod glob;
 pub mod interrupt;
 pub mod model;
@@ -24,6 +26,7 @@ pub mod runner;
 pub mod sandbox;
 pub mod scenario;
 pub mod scenarios;
+mod scrub;
 mod shorten;
 mod stale;
 pub mod tree;
