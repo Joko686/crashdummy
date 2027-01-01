@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2027-01-01
+
 ### Added
 
 - `--app` and `--ready` test programs that keep running, such as desktop apps and servers:
@@ -71,5 +73,6 @@ First release.
   2 wrong usage, 3 not rated, 130 interrupted.
 - Binaries for Windows, Linux (static) and macOS, each for x86-64 and ARM64.
 
-[Unreleased]: https://github.com/Joko686/crashdummy/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Joko686/crashdummy/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Joko686/crashdummy/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Joko686/crashdummy/releases/tag/v0.1.0
