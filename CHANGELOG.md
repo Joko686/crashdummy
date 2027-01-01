@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `--bundle <DIR>` writes a folder for every warning and failure: output, affected files,
+  the moment of the kill and a reproduce command that works without the original
+  directory. Directories, user name and computer name are replaced.
 - `--progress json` reports every step on stderr as one line of JSON, for programs that
   start crashdummy. The test also stops when such a program ends. `docs/json.md` describes
   the progress, the report and how to cancel.
