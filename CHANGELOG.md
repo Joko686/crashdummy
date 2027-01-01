@@ -13,7 +13,8 @@ All notable changes to this project are documented here. The format follows
 - `--app` and `--ready` test programs that keep running, such as desktop apps and servers:
   crashdummy waits until they are ready and asks them to stop. They get a home directory of
   their own, and the system keeps them from writing anywhere else. Dialogs that block the
-  window, such as a welcome, are closed first. `--use` does something with the running app. See `docs/apps.md`.
+  window, such as a welcome, are closed first. `--use` does something with the running
+  app. See `docs/apps.md`.
 - Checks for apps: `app-restart` and `app-data` (killed while starting, in use and while
   stopping, it starts again and keeps its settings), `app-stop` (ends when asked to, and
   leaves no process behind), `app-twice` (a second instance does no harm), `app-spaces` and
@@ -25,8 +26,8 @@ All notable changes to this project are documented here. The format follows
   directory. Directories, user name and computer name are replaced. `--json` names the
   folders.
 - `--progress json` reports every step on stderr as one line of JSON, for programs that
-  start crashdummy, with the verdict as soon as a check ends. The test also stops when such a program ends. `docs/json.md` describes
-  the progress, the report and how to cancel.
+  start crashdummy, with the verdict as soon as a check ends. The test also stops when such
+  a program ends. `docs/json.md` describes the progress, the report and how to cancel.
 
 ### Changed
 
