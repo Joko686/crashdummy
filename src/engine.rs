@@ -38,8 +38,13 @@ pub fn select<'s, T: ?Sized>(
 ) -> Result<Vec<&'s T>> {
     for wanted in options.only.iter().chain(&options.skip) {
         if !all.iter().any(|check| info(check).id == wanted) {
-            let mode = if options.app.is_some() { "with --app" } else { "without --app" };
-            return Err(Error::msg(format!("there is no check '{wanted}' {mode}; see crashdummy --list")));
+            let elsewhere = crate::cli::all_checks().iter().any(|check| check.id == wanted);
+            let reason = match options.app {
+                _ if !elsewhere => "unknown check",
+                Some(_) => "not a check for apps:",
+                None => "only for apps, with --app or --ready:",
+            };
+            return Err(Error::msg(format!("{reason} '{wanted}'; see crashdummy --list")));
         }
     }
     let mut chosen: Vec<&T> = all

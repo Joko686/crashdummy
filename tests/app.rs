@@ -120,6 +120,19 @@ fn a_port_that_is_in_use_is_refused() {
     assert!(said.contains("already in use"), "{said}");
 }
 
+#[test]
+fn checks_of_the_other_kind_are_explained() {
+    for (options, reason) in [
+        (&["--only", "app-stop"][..], "only for apps"),
+        (&["--ready", "port:1", "--only", "run-twice"], "not a check for apps"),
+    ] {
+        let output = Project::new(&[]).crashdummy(options, &fixture("quick"), &[]);
+        assert_eq!(output.status.code(), Some(2));
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(said.contains(reason), "{said}");
+    }
+}
+
 #[cfg(windows)]
 mod windows {
     use super::*;
