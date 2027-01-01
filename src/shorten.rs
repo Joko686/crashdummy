@@ -46,7 +46,7 @@ impl Paths {
 }
 
 /// Skips `/t0012` and `/w`, which are only ours.
-fn below_sandbox(rest: &str) -> &str {
+pub(crate) fn below_sandbox(rest: &str) -> &str {
     let separator = |c: char| c == '/' || c == '\\';
     let mut left = rest;
     for (index, expected) in ["t", "w"].iter().enumerate() {

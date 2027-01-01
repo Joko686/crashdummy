@@ -24,6 +24,7 @@ pub mod runner;
 pub mod sandbox;
 pub mod scenario;
 pub mod scenarios;
+mod scrub;
 mod shorten;
 mod stale;
 pub mod tree;
