@@ -75,7 +75,11 @@ impl Project {
         let output = self.crashdummy(&all, program, args);
         let stdout = String::from_utf8_lossy(&output.stdout);
         let report = serde_json::from_str(&stdout).unwrap_or_else(|error| {
-            panic!("no JSON ({error})\nstdout: {stdout}\nstderr: {}", String::from_utf8_lossy(&output.stderr))
+            panic!(
+                "no JSON ({error}), {}\nstdout: {stdout}\nstderr: {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr)
+            )
         });
         (report, output.status.code().unwrap())
     }

@@ -1,8 +1,8 @@
 //! Collects distinct problems over many attempts of the same check.
 
-use crate::context::Context;
 use crate::evidence::Seen;
 use crate::model::Finding;
+use crate::options::{KillAt, Options};
 
 /// More different problems than this only make the report longer.
 const DISTINCT: usize = 4;
@@ -21,8 +21,8 @@ pub struct Problem {
     pub key: String,
     pub summary: String,
     pub details: Vec<String>,
-    /// When the command was killed, in milliseconds. Empty if it was not.
-    pub moments: Vec<u64>,
+    /// When it was killed. Empty if it was not.
+    pub moments: Vec<KillAt>,
     /// For `--bundle`: what the first such attempt showed.
     pub seen: Seen,
 }
@@ -58,12 +58,12 @@ impl Problems {
 
     /// The findings, each with a line that says how often it was seen; `of` completes
     /// that line, e.g. `8 kills`.
-    pub fn findings(self, ctx: &Context, id: &str, of: &str) -> Vec<Finding> {
+    pub fn findings(self, options: &Options, id: &str, of: &str) -> Vec<Finding> {
         let finding = |(mut problem, seen): (Problem, usize)| {
             problem.details.push(format!("seen in {seen} of {of}"));
             let moments = repeatable(problem.moments);
             let extra: &[&str] = if moments.is_empty() { &[] } else { &["--kill-at", &moments] };
-            let mut finding = ctx.finding(id, extra, problem.summary, problem.details);
+            let mut finding = options.finding(id, extra, problem.summary, problem.details);
             if let Some(evidence) = &mut finding.evidence {
                 evidence.seen = problem.seen;
             }
@@ -77,26 +77,31 @@ impl Problems {
 /// at the edge of a write may miss it next time. Several moments that all hit are safe
 /// enough; a lonely one gets neighbours, most of them later, because a write that has
 /// begun goes on for a while.
-fn repeatable(mut moments: Vec<u64>) -> String {
+fn repeatable(mut moments: Vec<KillAt>) -> String {
     moments.sort_unstable();
     moments.dedup();
     if let [at] = moments[..] {
-        moments = vec![at.saturating_sub(1), at, at + 1, at + 3, at + 8];
+        let around = [at.millis.saturating_sub(1), at.millis, at.millis + 1, at.millis + 3, at.millis + 8];
+        moments = around.map(|millis| KillAt { millis, ..at }).to_vec();
         moments.dedup();
     }
-    moments.iter().map(u64::to_string).collect::<Vec<_>>().join(",")
+    moments.iter().map(KillAt::to_string).collect::<Vec<_>>().join(",")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn shown(key: &str, at: u64) -> Problem {
+    fn at(millis: u64) -> KillAt {
+        KillAt { phase: None, millis }
+    }
+
+    fn shown(key: &str, moment: u64) -> Problem {
         Problem {
             key: key.into(),
             summary: key.into(),
             details: Vec::new(),
-            moments: vec![at],
+            moments: vec![at(moment)],
             seen: Seen::default(),
         }
     }
@@ -113,7 +118,7 @@ mod tests {
         assert!(problems.is_clear());
         assert_eq!(problems.found.len(), 2);
         assert_eq!(problems.found[0].1, 3);
-        assert_eq!(problems.found[0].0.moments, [5, 9, 7]);
+        assert_eq!(problems.found[0].0.moments, [5, 9, 7].map(at));
     }
 
     #[test]
@@ -127,8 +132,10 @@ mod tests {
     #[test]
     fn a_lonely_moment_is_repeated_with_its_neighbours() {
         assert_eq!(repeatable(Vec::new()), "");
-        assert_eq!(repeatable(vec![43]), "42,43,44,46,51");
-        assert_eq!(repeatable(vec![0]), "0,1,3,8");
-        assert_eq!(repeatable(vec![60, 20, 20]), "20,60");
+        assert_eq!(repeatable(vec![at(43)]), "42,43,44,46,51");
+        assert_eq!(repeatable(vec![at(0)]), "0,1,3,8");
+        assert_eq!(repeatable([60, 20, 20].map(at).to_vec()), "20,60");
+        let stop = KillAt { phase: Some(crate::options::Phase::Stop), millis: 5 };
+        assert_eq!(repeatable(vec![stop]), "stop+4,stop+5,stop+6,stop+8,stop+13");
     }
 }

@@ -11,6 +11,7 @@ use std::time::{Duration, SystemTime};
 
 use crate::context::{Context, human};
 use crate::error::Result;
+use crate::options::KillAt;
 use crate::runner::{Exit, Finished};
 use crate::sandbox::Sandbox;
 use crate::tree::{Entry, Tree};
@@ -84,7 +85,10 @@ pub fn each(ctx: &Context, mut look: impl FnMut(&Strike) -> Result<ControlFlow<(
 pub fn never_landed(ctx: &Context) -> String {
     let takes = human(ctx.baseline.duration);
     match ctx.options().kill_at.iter().min() {
-        Some(first) => format!("the command ended before {}, it takes {takes}", human(*first)),
+        Some(first) => {
+            let first = human(Duration::from_millis(first.millis));
+            format!("the command ended before {first}, it takes {takes}")
+        }
         None => format!("the command ended before it could be killed, it takes {takes}"),
     }
 }
@@ -130,6 +134,10 @@ impl Strike {
         self.elapsed.as_millis() as u64
     }
 
+    pub fn at(&self) -> KillAt {
+        KillAt { phase: None, millis: self.millis() }
+    }
+
     /// A line for the details if the kill was not planned for this moment.
     pub fn caution(&self) -> Option<String> {
         self.reaction.then(|| {
@@ -144,7 +152,7 @@ fn plan(ctx: &Context) -> Vec<Moment> {
     let mut moments = if options.kill_at.is_empty() {
         spread(ctx.baseline.duration, options.kills)
     } else {
-        options.kill_at.iter().copied().map(Moment::At).collect()
+        options.kill_at.iter().map(|kill| Moment::At(Duration::from_millis(kill.millis))).collect()
     };
     // Also with `--kill-at`: it is mostly used to reproduce a finding, and the same moment
     // hits something else as soon as the machine is a little slower or faster.

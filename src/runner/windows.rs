@@ -14,7 +14,7 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
 };
 use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_BASIC_PROCESS_ID_LIST,
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicAccountingInformation, JobObjectBasicProcessIdList,
     JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
@@ -199,6 +199,25 @@ impl Tree {
         while self.active_processes() > 0 && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    /// The processes in the job with open handles. As long as a handle is open, Windows gives
+    /// the id to no other process.
+    pub fn hold(&self) -> Vec<(u32, OwnedHandle)> {
+        let open = |id| {
+            let mut inside = 0;
+            // SAFETY: the handle is checked and then owned; `inside` outlives the call.
+            unsafe {
+                let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, 0, id);
+                if handle.is_null() {
+                    return None;
+                }
+                let process = OwnedHandle::from_raw_handle(handle);
+                let known = IsProcessInJob(process.as_raw_handle(), self.job.as_raw_handle(), &mut inside);
+                (known != 0 && inside != 0).then_some((id, process))
+            }
+        };
+        self.processes().into_iter().filter_map(|(id, _)| open(id)).collect()
     }
 
     /// Id and name of every process in the job that has not ended.

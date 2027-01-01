@@ -9,7 +9,7 @@ use clap::{ArgGroup, Parser, ValueEnum};
 use crate::app::options::AppOptions;
 use crate::app::ready::Ready;
 use crate::error::{Error, Result};
-use crate::options::Options;
+use crate::options::{KillAt, Options};
 use crate::scenario::Info;
 use crate::ui::terminal::Color;
 
@@ -139,9 +139,10 @@ pub struct Cli {
 
     /// Kill at these moments instead of evenly spread ones, in milliseconds (comma-separated)
     ///
-    /// The kills that react to file changes still happen.
-    #[arg(long, value_name = "MS", value_delimiter = ',', value_parser = clap::value_parser!(u64).range(0..=86_400_000))]
-    pub kill_at: Vec<u64>,
+    /// The kills that react to file changes still happen. For apps, start+300 counts from
+    /// the start; first+ (very first start), use+ and stop+ count from other moments.
+    #[arg(long, value_name = "MS", value_delimiter = ',')]
+    pub kill_at: Vec<KillAt>,
 
     /// Exit with 1 only below this many stars
     #[arg(long, value_name = "STARS", value_parser = stars)]
@@ -225,7 +226,7 @@ impl Cli {
         options.expect_exit = self.expect_exit;
         options.timeout = Duration::from_secs(self.timeout);
         options.kills = self.kills;
-        options.kill_at = self.kill_at.iter().map(|&ms| Duration::from_millis(ms)).collect();
+        options.kill_at = self.kill_at.clone();
         options.keep = self.keep;
         options.bundle = self.bundle.clone();
         options.allow_outside = self.allow_outside;
@@ -245,6 +246,11 @@ impl Cli {
                 exercise: self.exercise.clone(),
                 stop_timeout: Duration::from_secs(self.stop_timeout),
             });
+        }
+        if options.app.is_none()
+            && let Some(kill) = options.kill_at.iter().find(|kill| kill.phase.is_some())
+        {
+            return Err(Error::msg(format!("--kill-at {kill} is only for apps, with --app or --ready")));
         }
         Ok(options)
     }

@@ -63,7 +63,8 @@ crashdummy --app -- "C:\Program Files\7-Zip\7zFM.exe"
 crashdummy --ready port:8000 -- python -m http.server 8000
 ```
 
-They get a home directory of their own, and the system refuses every write outside of it, so
+They are killed while they start, are used and stop, and have to come back with all their
+data. They get a home directory of their own, and the system refuses every write outside of it, so
 your real settings stay as they are. [How that works, and its limits](docs/apps.md).
 
 ## Checks
@@ -91,7 +92,12 @@ With `--app` or `--ready`, these run instead:
 
 | Check | Weight | What happens | What should happen |
 | --- | --- | --- | --- |
+| `app-restart` | critical | killed while it starts, is used and stops, then started again | it starts again without help |
+| `app-data` | critical | the same kills, then a start and a normal end | settings and files are complete and readable |
 | `app-stop` | major | its window is closed, or it gets Ctrl-C or `SIGTERM` | it ends in time, with everything it started |
+| `app-twice` | major | started again while it is running | the first one goes on, no data is lost, the second one does not crash |
+| `app-spaces` | major | user name and directory with spaces and parentheses | starts twice as usual |
+| `app-unicode` | major | user name and directory with umlauts and Chinese text | starts twice as usual |
 
 A check that cannot be decided on your machine is **skipped, with the reason**, and does not
 count. It is never shown as passed.

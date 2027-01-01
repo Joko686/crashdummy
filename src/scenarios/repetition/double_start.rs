@@ -5,11 +5,11 @@ use crate::crash;
 use crate::error::Result;
 use crate::evidence::{self, Run, Seen};
 use crate::model::{Finding, Group, Severity};
+use crate::problems::{Problem, Problems};
 use crate::runner::{Exit, Finished};
 use crate::sandbox::Sandbox;
 use crate::scenario::{Info, Outcome, Scenario};
 use crate::scenarios::interruption::accepted::Accepted;
-use crate::scenarios::interruption::problems::{Problem, Problems};
 
 /// Starts the command twice at the same time in the same directory.
 pub struct DoubleStart;
@@ -116,7 +116,7 @@ impl Scenario for DoubleStart {
 
 /// The findings, with a warning if not every round went wrong.
 fn racy(ctx: &Context, problems: Problems, bad: usize, rounds: usize, of: &str) -> Vec<Finding> {
-    let mut findings = problems.findings(ctx, ID, of);
+    let mut findings = problems.findings(ctx.options(), ID, of);
     if bad < rounds {
         for finding in &mut findings {
             finding.details.push("this depends on timing; a rerun may need more than one try".to_owned());

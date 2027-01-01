@@ -12,7 +12,11 @@ All notable changes to this project are documented here. The format follows
   crashdummy waits until they are ready and asks them to stop. They get a home directory of
   their own, and the system keeps them from writing anywhere else. `--use` does something
   with the running app. See `docs/apps.md`.
-- The check `app-stop`: an app ends when it is asked to, and leaves no process behind.
+- Checks for apps: `app-restart` and `app-data` (killed while starting, in use and while
+  stopping, it starts again and keeps its settings), `app-stop` (ends when asked to, and
+  leaves no process behind), `app-twice` (a second instance does no harm), `app-spaces` and
+  `app-unicode` (unusual user names).
+- `--kill-at` takes moments such as `stop+5` for apps.
 - `--bundle <DIR>` writes a folder for every warning and failure: output, affected files,
   the moment of the kill and a reproduce command that works without the original
   directory. Directories, user name and computer name are replaced.

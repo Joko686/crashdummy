@@ -18,6 +18,7 @@ pub mod interrupt;
 pub mod model;
 pub mod options;
 mod outside;
+mod problems;
 pub mod pty;
 pub mod quote;
 pub mod rating;

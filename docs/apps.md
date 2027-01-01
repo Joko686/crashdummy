@@ -51,6 +51,30 @@ What the protection does not cover:
 On Windows, the windows of the app open on a desktop of their own, where you do not see them,
 and do not disturb your work. An app that is already running there has to be closed first.
 
+## What counts as lost data?
+
+Apps rewrite their files all the time, so crashdummy does not compare bytes. It splits each
+file into entries, such as `theme = dark`, and expects those that are the same after every
+normal run. Files that are gone, empty, cut off or no valid JSON any more are a failure, and
+so is a file that has lost most of its entries. A few lost entries are a warning.
+
+- With `--use "..."`, crashdummy also knows which entries come from being used. Losing most
+  of those is a failure, even if everything else is there: that is what an app does that
+  silently starts over with its defaults.
+- Numbers and switches that have another value are not counted: many apps keep a counter of
+  crashes, for example.
+- Caches, logs, lock files, backups and temporary files are left out by their names.
+  `--ignore` leaves out more.
+- Other formats, such as databases, are only checked for being there and for how they begin.
+  `--verify` can look into them.
+
+## When is it killed?
+
+Eight times at evenly spread moments (`--kills`), and then as soon as a file changes: at the
+very first start, at later starts, while nothing happens, during `--use` and after it was
+asked to stop. Slow apps get fewer of the second kind. A finding names the moment, and its
+command repeats it with `--kill-at stop+5`, which means 5 ms after it was asked to stop.
+
 ## How it is asked to stop
 
 On Windows, crashdummy closes the main window, like a click on the cross. An app without one
@@ -63,6 +87,8 @@ gets Ctrl-C in its console. On Linux and macOS it gets `SIGTERM`. After ten seco
   protection on Windows. crashdummy then says so and gives no rating.
 - An app that insists on writing outside its home directory, or to the registry, may not
   start either.
+- What an app keeps only in memory until it ends is lost by every kill. crashdummy does not
+  report that, because it only compares with what was saved before.
 - Settings in the Windows registry cannot be saved during the test, so they are not tested.
 - Windows are not recognised on Linux and macOS. Use `file:`, `port:` or `text:` there.
 - On macOS, a helper process that leaves the process group of the app right after its start

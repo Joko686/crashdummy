@@ -26,6 +26,8 @@ CI runs the same on Linux, macOS and Windows.
 | `app::process` | starts an app under the guard, asks it to stop, and ends everything it started |
 | `app::place` | the home directory of an app, and copies of its files between runs |
 | `app::session` | one run of an app: started, ready, in use, asked to stop |
+| `app::strike` | kills an app at many moments and starts it again |
+| `app::facts` | what the files of an app say, and what of it was lost |
 | `app::checks` | the checks for `--app`, one file each |
 | `pty` | runs a command with its output on a terminal |
 
