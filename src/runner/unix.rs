@@ -73,6 +73,29 @@ impl Tree {
         Ok(info.si_signo == libc::SIGCHLD)
     }
 
+    /// How the leader ended, if it did. Does not reap either.
+    pub fn peek_exit(&self) -> Option<Exit> {
+        // SAFETY: `info` is a plain C struct for which all zeroes is valid.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let flags = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
+        // SAFETY: `info` outlives the call, and the kernel has filled in the status if there
+        // is a signal number.
+        unsafe {
+            if libc::waitid(libc::P_PID, self.group as libc::id_t, &mut info, flags) != 0
+                || info.si_signo != libc::SIGCHLD
+            {
+                return None;
+            }
+            let status = info.si_status();
+            Some(if info.si_code == libc::CLD_EXITED { Exit::Code(status) } else { Exit::Signal(status) })
+        }
+    }
+
+    /// The process group, which has the id of its leader.
+    pub fn id(&self) -> libc::pid_t {
+        self.group
+    }
+
     /// Must be called before the leader is reaped.
     pub fn kill(&mut self, _child: &mut Child) {
         // SAFETY: a plain system call; the group id belongs to our unreaped child.

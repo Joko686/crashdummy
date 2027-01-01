@@ -293,6 +293,11 @@ impl Capture {
         lock(&self.content).len()
     }
 
+    /// What has arrived so far. It stays there.
+    pub(crate) fn peek(&self) -> Vec<u8> {
+        lock(&self.content).clone()
+    }
+
     /// Waits briefly for the end of the stream: a daemon that escaped may hold it open.
     pub(crate) fn take(&self) -> Vec<u8> {
         let _ = self.finished.recv_timeout(Duration::from_secs(1));
