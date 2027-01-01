@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `--progress json` reports every step on stderr as one line of JSON, for programs that
+  start crashdummy.
+
 ### Changed
 
 - Temporary directories that an earlier test could not remove, because it was ended by
