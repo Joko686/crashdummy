@@ -65,4 +65,5 @@ gets Ctrl-C in its console. On Linux and macOS it gets `SIGTERM`. After ten seco
   start either.
 - Settings in the Windows registry cannot be saved during the test, so they are not tested.
 - Windows are not recognised on Linux and macOS. Use `file:`, `port:` or `text:` there.
-- On macOS, a helper process that leaves the process group of the app is not found.
+- On macOS, a helper process that leaves the process group of the app right after its start
+  may not be found.

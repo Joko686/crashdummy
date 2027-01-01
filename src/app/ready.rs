@@ -84,6 +84,15 @@ pub fn stamp(path: &Path) -> Stamp {
     std::fs::metadata(path).ok().map(|data| (data.len(), data.modified().ok()))
 }
 
+/// How the file is before the start. It was copied a moment ago, and some systems count time in
+/// steps of several milliseconds, so a quick write would otherwise go unnoticed.
+pub fn stamp_before(path: &Path) -> Stamp {
+    if let Ok(file) = std::fs::OpenOptions::new().write(true).open(path) {
+        let _ = file.set_modified(SystemTime::now() - Duration::from_secs(60));
+    }
+    stamp(path)
+}
+
 /// Does anybody accept connections? Only ever asks this computer.
 pub fn port_is_open(port: u16) -> bool {
     let addresses =
@@ -114,6 +123,17 @@ mod tests {
         for text in ["", "port", "port:0", "port:99999", "port:http", "file:", "text:", "url:x"] {
             assert!(text.parse::<Ready>().unwrap_err().starts_with("expected"), "{text}");
         }
+    }
+
+    #[test]
+    fn the_same_content_written_again_is_a_change() {
+        let file = std::env::temp_dir().join(format!("crashdummy-stamp-{}", std::process::id()));
+        std::fs::write(&file, "x").unwrap();
+        let before = stamp_before(&file);
+        std::fs::write(&file, "x").unwrap();
+        let after = stamp(&file);
+        std::fs::remove_file(&file).unwrap();
+        assert!(before.is_some() && after.is_some() && before != after);
     }
 
     #[test]

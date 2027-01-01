@@ -7,7 +7,7 @@ use super::guard::Guard;
 use super::options::AppOptions;
 use super::place::{Image, Place, real_folders};
 use super::process::{App, Launch};
-use super::ready::{Ready, port_is_open, stamp};
+use super::ready::{Ready, port_is_open, stamp_before};
 use super::session::{Session, Start, Stop};
 use crate::context::shell_complaint;
 use crate::error::{Error, Result};
@@ -95,7 +95,7 @@ impl<'a> Bench<'a> {
             env: place.env(),
         };
         let file = self.app.ready.file(&place.work, &place.home).map(|path| {
-            let before = stamp(&path);
+            let before = stamp_before(&path);
             (path, before)
         });
         self.runs.set(self.runs.get() + 1);

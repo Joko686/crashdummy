@@ -1,6 +1,6 @@
 //! Like in [`runner`](crate::runner), every app leads a process group. Apps are more likely
-//! to start processes that leave it, so on Linux those are found by a variable in their
-//! environment.
+//! to start processes that leave it. Linux finds those by a variable in their environment,
+//! macOS by looking regularly who has started whom.
 
 use std::io;
 use std::process::{Child, ChildStderr, ChildStdout, Command, Stdio};
@@ -20,6 +20,8 @@ pub struct Process {
     exit: Option<Exit>,
     #[cfg(target_os = "linux")]
     mark: String,
+    #[cfg(target_os = "macos")]
+    family: std::cell::RefCell<family::Family>,
 }
 
 pub fn start(launch: &Launch, guard: &Guard) -> io::Result<(Process, ChildStdout, ChildStderr)> {
@@ -50,12 +52,17 @@ pub fn start(launch: &Launch, guard: &Guard) -> io::Result<(Process, ChildStdout
         exit: None,
         #[cfg(target_os = "linux")]
         mark,
+        #[cfg(target_os = "macos")]
+        family: Default::default(),
     };
     Ok((process, stdout, stderr))
 }
 
 impl Process {
     pub fn exit(&mut self) -> io::Result<Option<Exit>> {
+        // Whoever started a process is only known while both are running.
+        #[cfg(target_os = "macos")]
+        self.scan();
         // Waiting for it would free its id, and with it the id of the group that `kill` needs.
         // That may only happen when nobody is left in the group.
         if self.exit.is_none() && self.tree.has_exited(&mut self.child).map_err(io::Error::other)? {
@@ -65,10 +72,7 @@ impl Process {
     }
 
     pub fn running(&self) -> Vec<String> {
-        #[cfg(target_os = "linux")]
-        return self.scan().into_iter().map(|(_, name)| name).collect();
-        #[cfg(not(target_os = "linux"))]
-        return group_members(self.tree.id());
+        self.scan().into_iter().map(|(_, name)| name).collect()
     }
 
     pub fn windows(&self) -> Vec<Window> {
@@ -88,9 +92,8 @@ impl Process {
 
     pub fn kill(&mut self) {
         self.tree.kill(&mut self.child);
-        #[cfg(target_os = "linux")]
         for (id, _) in self.scan() {
-            // SAFETY: a plain system call. The process carries the mark of this app.
+            // SAFETY: a plain system call. The process was just found to belong to this app.
             unsafe { libc::kill(id, libc::SIGKILL) };
         }
     }
@@ -121,6 +124,11 @@ impl Process {
         }
         found
     }
+
+    #[cfg(target_os = "macos")]
+    fn scan(&self) -> Vec<(libc::pid_t, String)> {
+        self.family.borrow_mut().members(self.tree.id())
+    }
 }
 
 impl Drop for Process {
@@ -130,16 +138,74 @@ impl Drop for Process {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
-fn group_members(group: libc::pid_t) -> Vec<String> {
-    let output = Command::new("/bin/ps").args(["-A", "-o", "pgid=,stat=,comm="]).output();
-    let text = output.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
-    text.lines()
-        .filter_map(|line| {
-            let (id, rest) = line.trim_start().split_once(' ')?;
-            let (state, name) = rest.trim_start().split_once(' ')?;
-            let name = name.trim().rsplit('/').next()?;
-            (id.parse() == Ok(group) && !state.starts_with('Z')).then(|| name.to_owned())
-        })
-        .collect()
+#[cfg(target_os = "macos")]
+mod family {
+    use std::collections::HashSet;
+    use std::ffi::CStr;
+
+    use libc::{c_int, pid_t, proc_bsdinfo};
+
+    /// Every process of the app that was seen so far, with the time of its start, since ids
+    /// are used again.
+    #[derive(Debug, Default)]
+    pub struct Family {
+        known: HashSet<(pid_t, u64, u64)>,
+    }
+
+    impl Family {
+        /// The running processes that are in this group, were started by a known one, or are
+        /// known themselves.
+        pub fn members(&mut self, group: pid_t) -> Vec<(pid_t, String)> {
+            let all = processes();
+            let key = |p: &proc_bsdinfo| (p.pbi_pid as pid_t, p.pbi_start_tvsec, p.pbi_start_tvusec);
+            self.known.retain(|known| all.iter().any(|process| key(process) == *known));
+            loop {
+                let before = self.known.len();
+                for process in &all {
+                    let parent = process.pbi_ppid as pid_t;
+                    if process.pbi_pgid as pid_t == group || self.known.iter().any(|(id, ..)| *id == parent) {
+                        self.known.insert(key(process));
+                    }
+                }
+                // Until there are no more grandchildren.
+                if self.known.len() == before {
+                    break;
+                }
+            }
+            let members = all.iter().filter(|process| self.known.contains(&key(process)));
+            members.map(|process| (process.pbi_pid as pid_t, name(process))).collect()
+        }
+    }
+
+    /// Without ended ones that only wait for their parent to notice.
+    fn processes() -> Vec<proc_bsdinfo> {
+        // SAFETY: without a buffer, this only tells the number.
+        let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+        // Some more may start in the meantime.
+        let mut ids: Vec<pid_t> = vec![0; usize::try_from(count).unwrap_or(0) + 64];
+        // SAFETY: the buffer is as long as it says.
+        let count =
+            unsafe { libc::proc_listallpids(ids.as_mut_ptr().cast(), size_of_val(&ids[..]) as c_int) };
+        ids.truncate(usize::try_from(count).unwrap_or(0));
+        ids.into_iter()
+            .filter_map(|id| {
+                let size = size_of::<proc_bsdinfo>() as c_int;
+                // SAFETY: a plain C struct for which all zeroes is valid, and its true size.
+                // The call fails for processes of others, which are not ours anyway.
+                unsafe {
+                    let mut info: proc_bsdinfo = std::mem::zeroed();
+                    let got = libc::proc_pidinfo(id, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size);
+                    (got == size && info.pbi_status != libc::SZOMB).then_some(info)
+                }
+            })
+            .collect()
+    }
+
+    fn name(process: &proc_bsdinfo) -> String {
+        // SAFETY: the system ends both names with a zero.
+        let (long, short) =
+            unsafe { (CStr::from_ptr(process.pbi_name.as_ptr()), CStr::from_ptr(process.pbi_comm.as_ptr())) };
+        let name = if long.is_empty() { short } else { long };
+        name.to_string_lossy().into_owned()
+    }
 }
