@@ -6,7 +6,7 @@
 
 use std::cell::Cell;
 use std::ffi::{OsStr, OsString};
-use std::fs;
+use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -14,6 +14,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::error::{Error, Result};
 use crate::glob;
 use crate::options::Options;
+use crate::stale;
 
 /// Limits for the copied directory, so `crashdummy` in `$HOME` stops early.
 #[derive(Debug, Clone, Copy)]
@@ -29,6 +30,8 @@ pub struct Workspace {
     leaf: OsString,
     next: Cell<usize>,
     keep: bool,
+    /// Missing with `keep`: the next test would otherwise delete the directory.
+    lock: Option<File>,
     /// Things worth telling the user about the copy, e.g. links that led outside.
     pub notes: Vec<String>,
 }
@@ -53,11 +56,17 @@ impl Workspace {
         let base = canonical(&std::env::temp_dir())?;
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() & 0xFFFF_FFFF);
         let root = base.join(format!("crashdummy-{}-{stamp:08x}", std::process::id()));
+        stale::sweep(&base);
         create_private(&root).map_err(|e| Error::io("create", &root, &e))?;
+        let lock = if options.keep {
+            None
+        } else {
+            Some(stale::hold(&root).map_err(|e| Error::io("write to", &root, &e))?)
+        };
 
         let leaf = source.file_name().map_or_else(|| OsString::from("work"), OsStr::to_owned);
         let mut workspace =
-            Workspace { root, leaf, next: Cell::new(0), keep: options.keep, notes: Vec::new() };
+            Workspace { root, leaf, next: Cell::new(0), keep: options.keep, lock, notes: Vec::new() };
         let seed = workspace.seed();
         let mut copier = Copier {
             source: source.clone(),
@@ -114,6 +123,7 @@ impl Workspace {
 
 impl Drop for Workspace {
     fn drop(&mut self) {
+        drop(self.lock.take());
         if !self.keep {
             remove_tree(&self.root);
         }
@@ -306,7 +316,7 @@ fn copy_plain(from: &Path, to: &Path) -> Result<()> {
 }
 
 /// Best effort with retries: on Windows, scanners and dying processes hold files briefly.
-fn remove_tree(path: &Path) {
+pub(crate) fn remove_tree(path: &Path) {
     for attempt in 0..6 {
         match fs::remove_dir_all(path) {
             Ok(()) => return,
