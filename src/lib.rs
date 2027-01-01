@@ -5,6 +5,7 @@
 //! collects everything in a [`model::Report`], which [`ui`] renders.
 
 pub mod baseline;
+pub mod bundle;
 pub mod cli;
 pub mod context;
 pub mod crash;

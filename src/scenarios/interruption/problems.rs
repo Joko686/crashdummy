@@ -92,7 +92,13 @@ mod tests {
     use super::*;
 
     fn shown(key: &str, at: u64) -> Problem {
-        Problem { key: key.into(), summary: key.into(), details: Vec::new(), moments: vec![at], seen: Seen::default() }
+        Problem {
+            key: key.into(),
+            summary: key.into(),
+            details: Vec::new(),
+            moments: vec![at],
+            seen: Seen::default(),
+        }
     }
 
     #[test]

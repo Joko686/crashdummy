@@ -3,6 +3,7 @@
 use std::time::Instant;
 
 use crate::baseline;
+use crate::bundle;
 use crate::context::{Context, Lab, source_dir};
 use crate::error::{Error, Result};
 use crate::model::{BaselineReport, CheckReport, Report, SCHEMA};
@@ -92,7 +93,7 @@ pub fn run(options: &Options, scenarios: &[&dyn Scenario], observer: &dyn Observ
         notes.push(format!("kept all sandboxes in {}", space.root().display()));
     }
 
-    let report = Report {
+    let mut report = Report {
         schema: SCHEMA,
         version: env!("CARGO_PKG_VERSION"),
         command: options.command_text(),
@@ -104,6 +105,15 @@ pub fn run(options: &Options, scenarios: &[&dyn Scenario], observer: &dyn Observ
         runs: lab.runs(),
         duration_ms: started.elapsed().as_millis() as u64,
     };
+    // Here, because the copies that a bundle is made of are removed with `space`.
+    if let Some(dir) = &options.bundle
+        && let Err(error) = bundle::write(dir, &report, options, &space)
+    {
+        if matches!(error, Error::Interrupted) {
+            return Err(error);
+        }
+        report.notes.push(format!("the bundle was not written: {}", paths.shorten(&error.to_string())));
+    }
     observer.finished(&report);
     Ok(report)
 }

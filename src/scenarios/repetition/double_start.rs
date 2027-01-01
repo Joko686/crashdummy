@@ -144,7 +144,8 @@ fn seen(ctx: &Context, accepted: &Accepted, sandbox: &Sandbox, round: &Round) ->
     let normal = Exit::Code(ctx.baseline.exit_code);
     let winner = if round.first.exit == normal { &round.first } else { &round.second };
     let diff = accepted.judge(ctx, sandbox, winner)?.diff;
-    let run = |name: &str, run: &Finished| Run::new(format!("{name}, which {}", describe_exit(run.exit)), run);
+    let run =
+        |name: &str, run: &Finished| Run::new(format!("{name}, which {}", describe_exit(run.exit)), run);
     Ok(Seen {
         moment: None,
         runs: vec![run("the first instance", &round.first), run("the second instance", &round.second)],

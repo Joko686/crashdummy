@@ -1,6 +1,7 @@
 //! Takes the user out of everything that goes into a bundle: the sandbox, project and
 //! home directories in every spelling, then the user and computer name on their own.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::shorten::below_sandbox;
@@ -18,6 +19,8 @@ const SHORTEST: usize = 2;
 
 pub struct Scrubber {
     needles: Vec<Needle>,
+    /// How the needles begin; most positions in a large file are none of these.
+    first: HashSet<char>,
     fold: bool,
 }
 
@@ -125,21 +128,23 @@ impl Scrubber {
         needles.dedup_by(|a, b| a.text == b.text && a.rule == b.rule);
         needles.retain(|needle| !needle.text.is_empty());
         // macOS file names do not depend on case either.
-        Scrubber { needles, fold: cfg!(any(windows, target_os = "macos")) }
+        let fold = cfg!(any(windows, target_os = "macos"));
+        let first = needles.iter().map(|needle| folded(needle.text[0], fold)).collect();
+        Scrubber { needles, first, fold }
     }
 
     pub fn text(&self, text: &str) -> String {
         let mut out = String::with_capacity(text.len());
         let mut at = 0;
         while let Some(next) = text[at..].chars().next() {
-            let found = self.needles.iter().find_map(|needle| {
+            let candidates: &[Needle] =
+                if self.first.contains(&folded(next, self.fold)) { &self.needles } else { &[] };
+            let found = candidates.iter().find_map(|needle| {
                 let end = at + self.matches(&text[at..], &needle.text)?;
                 let (before, after) = (&text[..at], text[end..].chars().next());
                 let fits = match needle.rule {
                     Rule::Sandbox => true,
-                    Rule::Directory => {
-                        !after.is_some_and(|c| c.is_alphanumeric() || "-_".contains(c))
-                    }
+                    Rule::Directory => !after.is_some_and(|c| c.is_alphanumeric() || "-_".contains(c)),
                     Rule::Word => starts_word(before) && !after.is_some_and(char::is_alphanumeric),
                 };
                 fits.then_some((needle, end))
@@ -210,6 +215,10 @@ impl Needle {
     }
 }
 
+fn folded(c: char, fold: bool) -> char {
+    if fold { c.to_lowercase().next().unwrap_or(c) } else { c }
+}
+
 /// Is a word that follows `before` a word of its own? Escape sequences end in letters
 /// and digits but do not belong to it: `\n`, `%2F`, `\u005c` and terminal colours.
 fn starts_word(before: &str) -> bool {
@@ -217,14 +226,16 @@ fn starts_word(before: &str) -> bool {
         return true;
     }
     let tail: Vec<char> = before.chars().rev().take(8).collect();
-    let hex = |range: std::ops::Range<usize>| tail.get(range).is_some_and(|t| t.iter().all(char::is_ascii_hexdigit));
+    let hex = |range: std::ops::Range<usize>| {
+        tail.get(range).is_some_and(|t| t.iter().all(char::is_ascii_hexdigit))
+    };
     let escaped = matches!(tail.get(..2), Some(['n' | 't' | 'r', '\\']))
         || (hex(0..2) && tail.get(2) == Some(&'%'))
         || (hex(0..4) && matches!(tail.get(4..6), Some(['u', '\\'])));
-    let colour = before.ends_with('m')
-        && before.rfind("\u{1b}[").is_some_and(|at| {
-            before[at + 2..before.len() - 1].chars().all(|c| c.is_ascii_digit() || c == ';')
-        });
+    // `ESC [ 1 ; 32 m`
+    let colour = before.strip_suffix('m').is_some_and(|rest| {
+        rest.trim_end_matches(|c: char| c.is_ascii_digit() || c == ';').ends_with("\u{1b}[")
+    });
     escaped || colour
 }
 
@@ -266,7 +277,10 @@ mod tests {
         let scrub = scrubber("Zora Quill");
         assert_eq!(scrub.text(r"c:\users\ZORA QUILL\tmp\cd-1\t0003\w\app"), r"<sandbox>\app");
         assert_eq!(scrub.text("file:///C:/Users/Zora%20Quill/app/a"), "file:///<project>/a");
-        assert_eq!(scrub.text(r#"{"p":"C:\\Users\\Zora Quill\\x"} /c/Users/Zora Quill"#), r#"{"p":"~\\x"} ~"#);
+        assert_eq!(
+            scrub.text(r#"{"p":"C:\\Users\\Zora Quill\\x"} /c/Users/Zora Quill"#),
+            r#"{"p":"~\\x"} ~"#
+        );
         assert_eq!(scrub.text(r"D:\ZORAQU~1\y"), r"D:\user\y");
     }
 
