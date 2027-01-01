@@ -94,6 +94,7 @@ crashdummy --html report.html --svg report.svg --badge crash-test.svg -- ./build
 | `--svg` | the terminal report as an image, like the one above |
 | `--badge` | a badge for your README: ![crash test: 5.0 of 5 stars](docs/badge.svg) |
 | `--json` | the whole report on stdout |
+| `--progress json` | one line of JSON per step on stderr, [for programs that start crashdummy](docs/json.md) |
 
 In CI, use the exit code. `--min-stars 4` makes a lower rating fail, whatever the findings.
 

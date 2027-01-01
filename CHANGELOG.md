@@ -9,7 +9,8 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - `--progress json` reports every step on stderr as one line of JSON, for programs that
-  start crashdummy.
+  start crashdummy. The test also stops when such a program ends. `docs/json.md` describes
+  the progress, the report and how to cancel.
 
 ### Changed
 
