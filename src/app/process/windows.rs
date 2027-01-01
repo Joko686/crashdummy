@@ -103,7 +103,9 @@ impl Process {
     }
 
     pub fn ask_to_stop(&self) -> io::Result<Asked> {
-        let ids = self.ids();
+        // Nobody else may get one of these ids before the request has arrived.
+        let held = self.tree.hold();
+        let ids: Vec<u32> = held.iter().map(|&(id, _)| id).collect();
         if !window::windows(&self.desktop, &ids, true).is_empty() {
             return Ok(Asked::Window);
         }
