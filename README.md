@@ -99,6 +99,71 @@ With `--app` or `--ready`, these run instead:
 | `app-spaces` | major | user name and directory with spaces and parentheses | starts twice as usual |
 | `app-unicode` | major | user name and directory with umlauts and Chinese text | starts twice as usual |
 
+<details>
+<summary><code>crashdummy --list</code> prints the same in the terminal</summary>
+
+<!-- redtape -->
+```console
+$ crashdummy --list
+Interruption
+  kill-torn      critical  Kills the command at many moments; every file should
+                           be old, complete or absent, never cut off.
+  kill-recover   critical  Kills the command and runs it again in the same
+                           directory; the second run should end normally.
+
+Repetition
+  run-twice      major     Runs the command again in the same directory; it
+                           should succeed and change nothing.
+  double-start   major     Starts two instances at once; both should succeed, or
+                           one should refuse with a message.
+
+Paths
+  path-spaces    major     Runs the command below directories with spaces and
+                           parentheses; the result should be the same.
+  path-unicode   major     Runs the command below a directory with umlauts and
+                           Chinese text; the result should be the same.
+  path-long      minor     Runs the command in a long but legal path; the result
+                           should be the same.
+  read-only      major     Forbids writing to the directory; the command should
+                           still work or say why it cannot.
+
+Environment
+  locale         minor     Runs the command with C, German and Turkish locale
+                           variables; it should not fail.
+  timezone       minor     Runs the command with TZ far ahead of and behind UTC;
+                           it should not fail.
+  no-home        major     Removes HOME, USERPROFILE and XDG_*; the command
+                           should work, or at least say what it lacks.
+  min-env        minor     Keeps only PATH, temp and system variables; the
+                           command should work, or at least say what it lacks.
+
+Streams
+  stdout-closed  major     Closes the reading end of stdout, like head; the
+                           command should end without a crash or hang.
+  stdin-closed   minor     Starts the command without standard input; it should
+                           work or say why it cannot.
+  no-tty         minor     Looks for colour and cursor codes in output that goes
+                           to a pipe; there should be none.
+  no-color       minor     Sets NO_COLOR where the command prints in colour, if
+                           needed on a terminal; the colour should go.
+
+App
+  app-restart    critical  Kills the app while it starts, is used and stops; it
+                           should start again without help.
+  app-data       critical  After the same kills and the next start, settings and
+                           files should be complete and readable.
+  app-stop       major     Closes the window or sends Ctrl-C; the app should end
+                           in time, with everything it started.
+  app-twice      major     Starts it again while it is running; the first one
+                           should go on, and no data get lost.
+  app-spaces     major     The user and the directory have names with spaces and
+                           parentheses; nothing should change.
+  app-unicode    major     The user and the directory have names like Jörg and
+                           项目; nothing should change.
+```
+
+</details>
+
 A check that cannot be decided on your machine is **skipped, with the reason**, and does not
 count. It is never shown as passed.
 
