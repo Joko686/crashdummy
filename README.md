@@ -54,6 +54,18 @@ Something fails? Every finding ends with a line like this, which runs just that 
 $ crashdummy --only kill-torn --kill-at 48,49,50,52,57 -- git init
 ```
 
+### Apps and servers
+
+Programs that keep running are started, used and asked to stop again:
+
+```
+crashdummy --app -- "C:\Program Files\7-Zip\7zFM.exe"
+crashdummy --ready port:8000 -- python -m http.server 8000
+```
+
+They get a home directory of their own, and the system refuses every write outside of it, so
+your real settings stay as they are. [How that works, and its limits](docs/apps.md).
+
 ## Checks
 
 | Check | Weight | What happens | What should happen |
@@ -74,6 +86,12 @@ $ crashdummy --only kill-torn --kill-at 48,49,50,52,57 -- git init
 | `stdin-closed` | minor | no standard input | works, or says why it cannot |
 | `no-tty` | minor | output goes to a pipe | no colour or cursor codes in it |
 | `no-color` | minor | `NO_COLOR` is set | the colour is gone |
+
+With `--app` or `--ready`, these run instead:
+
+| Check | Weight | What happens | What should happen |
+| --- | --- | --- | --- |
+| `app-stop` | major | its window is closed, or it gets Ctrl-C or `SIGTERM` | it ends in time, with everything it started |
 
 A check that cannot be decided on your machine is **skipped, with the reason**, and does not
 count. It is never shown as passed.

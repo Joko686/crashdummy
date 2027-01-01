@@ -1,0 +1,183 @@
+//! `--app`: starting, recognising as ready and ending programs that keep running.
+
+mod common;
+
+use std::net::TcpListener;
+
+use common::{Project, fixture};
+use serde_json::Value;
+
+/// A port that nobody uses.
+fn free_port() -> String {
+    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port().to_string()
+}
+
+/// Starts the server fixture with this fault and returns the report and the exit code.
+fn server(fault: &str, options: &[&str]) -> (Value, i32) {
+    let port = free_port();
+    let ready = format!("port:{port}");
+    let mut all = vec!["--ready", &ready, "--only", "app-stop"];
+    all.extend(options);
+    Project::new(&[]).report(&all, &fixture("app_server"), &[fault, &port])
+}
+
+fn check(report: &Value) -> (&str, String) {
+    let check = &report["checks"][0];
+    (check["verdict"].as_str().unwrap_or_else(|| panic!("{report:#}")), check.to_string())
+}
+
+#[test]
+fn a_server_gets_ready_and_ends() {
+    let (report, code) = server("good", &[]);
+    assert_eq!(check(&report).0, "pass", "{report:#}");
+    assert_eq!(code, 0);
+    assert!(report["baseline"]["ready"].as_str().unwrap().starts_with("port "), "{report:#}");
+    assert_eq!(report["runs"], 4, "{report:#}");
+    assert_eq!(report["notes"], serde_json::json!([]), "{report:#}");
+}
+
+#[test]
+fn a_text_or_a_file_can_show_that_it_is_ready() {
+    let app = fixture("app_server");
+    let settings = if cfg!(windows) {
+        "~/AppData/Roaming/.app_server/settings.json"
+    } else {
+        "~/.app_server/settings.json"
+    };
+    for sign in ["text:listening on".to_owned(), format!("file:{settings}")] {
+        let port = free_port();
+        let (report, code) =
+            Project::new(&[]).report(&["--ready", &sign, "--only", "app-stop"], &app, &["good", &port]);
+        assert_eq!(code, 0, "{sign}: {report:#}");
+    }
+}
+
+#[test]
+fn processes_that_stay_behind_are_found_and_ended() {
+    let (report, code) = server("leaves-child", &[]);
+    let (verdict, text) = check(&report);
+    assert_eq!((verdict, code), ("fail", 1), "{report:#}");
+    assert!(text.contains("left app_server"), "{text}");
+    assert_eq!(report["rating"]["stars"], 0.0);
+}
+
+#[test]
+fn a_bundle_holds_the_reproduce_command() {
+    let out = Project::new(&[]);
+    let bundle = out.dir.join("bundle");
+    server("leaves-child", &["--bundle", bundle.to_str().unwrap()]);
+    let readme = std::fs::read_to_string(bundle.join("app-stop-1/README.md")).unwrap();
+    assert!(readme.contains("crashdummy --only app-stop --dir project --ready port:"), "{readme}");
+}
+
+#[test]
+fn an_app_that_does_not_listen_is_found() {
+    let (report, _) = server("deaf", &["--stop-timeout", "1"]);
+    let (verdict, text) = check(&report);
+    assert_eq!(verdict, "fail", "{report:#}");
+    assert!(text.contains("still running"), "{text}");
+    assert!(text.contains("--stop-timeout 1"), "the reproduce command has to keep it: {text}");
+}
+
+#[test]
+fn an_app_that_is_never_ready_is_not_rated() {
+    let (report, code) = server("never-ready", &["--timeout", "1"]);
+    assert_eq!(code, 3, "{report:#}");
+    let problem = report["baseline"]["problem"].as_str().unwrap();
+    assert!(problem.contains("not ready in time: port "), "{problem}");
+}
+
+#[test]
+fn an_app_that_ends_by_itself_is_not_rated() {
+    let (report, code) = server("quits", &[]);
+    assert_eq!(code, 3, "{report:#}");
+    assert!(report["baseline"]["problem"].as_str().unwrap().contains("ended by itself"), "{report:#}");
+}
+
+#[test]
+fn the_app_is_used_as_told_and_the_result_is_checked() {
+    let port = free_port();
+    let (app, ready) = (fixture("app_server"), format!("port:{port}"));
+    let exercise = format!("\"{}\" use {port} somebody", app.display());
+    let verify = if cfg!(windows) {
+        r#"findstr somebody "%APPDATA%\.app_server\settings.json""#
+    } else {
+        r#"grep somebody "$HOME/.app_server/settings.json""#
+    };
+    let run = |exercise: &str| {
+        let options = ["--ready", &ready, "--only", "app-stop", "--use", exercise, "--verify", verify];
+        Project::new(&[]).report(&options, &app, &["good", &port])
+    };
+    let (report, code) = run(&exercise);
+    assert_eq!(code, 0, "{report:#}");
+    let (report, code) = run("exit 0");
+    assert_eq!(code, 3, "{report:#}");
+    assert!(report["baseline"]["problem"].as_str().unwrap().contains("verify command"), "{report:#}");
+}
+
+#[test]
+fn a_port_that_is_in_use_is_refused() {
+    let taken = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = taken.local_addr().unwrap().port().to_string();
+    let output = Project::new(&[]).crashdummy(
+        &["--ready", &format!("port:{port}")],
+        &fixture("app_server"),
+        &["good", &port],
+    );
+    assert_eq!(output.status.code(), Some(2));
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("already in use"), "{said}");
+}
+
+#[test]
+fn checks_of_the_other_kind_are_explained() {
+    for (options, reason) in [
+        (&["--only", "app-stop"][..], "only for apps"),
+        (&["--ready", "port:1", "--only", "run-twice"], "not a check for apps"),
+    ] {
+        let output = Project::new(&[]).crashdummy(options, &fixture("quick"), &[]);
+        assert_eq!(output.status.code(), Some(2));
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(said.contains(reason), "{said}");
+    }
+}
+
+#[cfg(windows)]
+mod windows {
+    use super::*;
+
+    fn window(fault: &[&str], options: &[&str]) -> (Value, i32) {
+        let mut all = vec!["--app", "--only", "app-stop"];
+        all.extend(options);
+        Project::new(&[]).report(&all, &fixture("app_window"), fault)
+    }
+
+    #[test]
+    fn a_desktop_app_gets_ready_and_ends() {
+        let (report, code) = window(&[], &[]);
+        assert_eq!(code, 0, "{report:#}");
+        assert_eq!(report["baseline"]["ready"], "window \"Fixture app\"");
+        assert!(check(&report).1.contains("closing its window"), "{report:#}");
+    }
+
+    #[test]
+    fn a_question_instead_of_the_end_is_named() {
+        let (report, code) = window(&["asks"], &["--stop-timeout", "1"]);
+        assert_eq!(code, 1, "{report:#}");
+        assert!(check(&report).1.contains("Save changes?"), "{report:#}");
+    }
+
+    #[test]
+    fn going_on_without_a_window_may_be_intended() {
+        let (report, _) = window(&["hides"], &["--stop-timeout", "1"]);
+        assert_eq!(check(&report).0, "warn", "{report:#}");
+    }
+
+    #[test]
+    fn a_message_box_is_not_the_app() {
+        let (report, code) = window(&["complains"], &["--timeout", "2"]);
+        assert_eq!(code, 3, "{report:#}");
+        let problem = report["baseline"]["problem"].as_str().unwrap();
+        assert!(problem.contains("open: \"Error\""), "{problem}");
+    }
+}

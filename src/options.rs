@@ -4,7 +4,11 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::app::options::AppOptions;
 use crate::context::text;
+use crate::evidence::Evidence;
+use crate::model::Finding;
+use crate::quote;
 use crate::sandbox::Limits;
 
 #[derive(Debug, Clone)]
@@ -29,6 +33,8 @@ pub struct Options {
     /// Accept arguments that name the original directory.
     pub allow_outside: bool,
     pub limits: Limits,
+    /// The command is a program that keeps running.
+    pub app: Option<AppOptions>,
     /// Where to write a folder per finding.
     pub bundle: Option<PathBuf>,
 }
@@ -51,6 +57,7 @@ impl Options {
             keep: false,
             allow_outside: false,
             limits: Limits { bytes: 500_000_000, entries: 50_000 },
+            app: None,
             bundle: None,
         }
     }
@@ -89,6 +96,15 @@ impl Options {
         if self.expect_exit != 0 {
             push("--expect-exit", self.expect_exit.to_string());
         }
+        if let Some(app) = &self.app {
+            push("--ready", app.ready.to_string());
+            if let Some(line) = &app.exercise {
+                push("--use", line.clone());
+            }
+            if app.stop_timeout != crate::app::options::STOP_TIMEOUT {
+                push("--stop-timeout", app.stop_timeout.as_secs().to_string());
+            }
+        }
         let normal = Options::new(Vec::new());
         if self.timeout != normal.timeout {
             push("--timeout", self.timeout.as_secs().to_string());
@@ -100,6 +116,32 @@ impl Options {
             args.push("--allow-outside".to_owned());
         }
         args
+    }
+
+    /// `crashdummy --only <id> <extra> <the user's options> -- <command>`
+    pub fn reproduce(&self, id: &str, extra: &[&str]) -> String {
+        let mut words = vec!["crashdummy".to_owned(), "--only".to_owned(), id.to_owned()];
+        words.extend(extra.iter().map(|&word| word.to_owned()));
+        words.extend(self.shared_args());
+        words.push("--".to_owned());
+        words.extend(self.command_text());
+        quote::line(words)
+    }
+
+    /// A finding with a reproduce command.
+    pub fn finding(
+        &self,
+        id: &str,
+        extra: &[&str],
+        summary: impl Into<String>,
+        details: Vec<String>,
+    ) -> Finding {
+        let evidence = self.bundle.is_some().then(|| Evidence {
+            check: id.to_owned(),
+            args: extra.iter().map(|&word| word.to_owned()).collect(),
+            ..Evidence::default()
+        });
+        Finding { summary: summary.into(), details, reproduce: self.reproduce(id, extra), evidence }
     }
 }
 

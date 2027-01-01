@@ -4,6 +4,7 @@
 use std::io::{self, PipeReader};
 use std::os::windows::io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle};
 use std::ptr::null;
+use std::rc::Rc;
 
 use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows_sys::Win32::System::Threading::{
@@ -12,8 +13,9 @@ use windows_sys::Win32::System::Threading::{
     STARTUPINFOEXW, TerminateProcess, WaitForSingleObject,
 };
 
-use super::Launch;
+use super::{Asked, Launch, Window, ctrl_c, window};
 use crate::app::guard::Guard;
+use crate::app::guard::platform::Desktop;
 use crate::runner::Exit;
 use crate::runner::platform::Tree;
 use crate::winproc::{Attributes, command_line, environment, wide};
@@ -22,9 +24,11 @@ use crate::winproc::{Attributes, command_line, environment, wide};
 pub struct Process {
     handle: OwnedHandle,
     tree: Tree,
+    desktop: Rc<Desktop>,
 }
 
 pub fn start(launch: &Launch, guard: &Guard) -> io::Result<(Process, PipeReader, PipeReader)> {
+    ctrl_c::listen();
     let mut line = wide(&command_line(&launch.path, &launch.args).map_err(io::Error::other)?);
     let environment = environment(&launch.env);
     let dir = wide(launch.dir.as_os_str());
@@ -67,7 +71,7 @@ pub fn start(launch: &Launch, guard: &Guard) -> io::Result<(Process, PipeReader,
     let (handle, _thread) =
         unsafe { (OwnedHandle::from_raw_handle(info.hProcess), OwnedHandle::from_raw_handle(info.hThread)) };
     match Tree::adopt(handle.as_handle(), info.dwProcessId) {
-        Ok(tree) => Ok((Process { handle, tree }, stdout, stderr)),
+        Ok(tree) => Ok((Process { handle, tree, desktop: guard.inner.desktop() }, stdout, stderr)),
         Err(error) => {
             // SAFETY: the handle is open; the process is still suspended and has no children.
             unsafe { TerminateProcess(handle.as_raw_handle(), 1) };
@@ -88,6 +92,22 @@ impl Process {
             }
         }
         Ok(Some(Exit::Code(code as i32)))
+    }
+
+    fn ids(&self) -> Vec<u32> {
+        self.tree.processes().into_iter().map(|(id, _)| id).collect()
+    }
+
+    pub fn windows(&self) -> Vec<Window> {
+        window::windows(&self.desktop, &self.ids(), false)
+    }
+
+    pub fn ask_to_stop(&self) -> io::Result<Asked> {
+        let ids = self.ids();
+        if !window::windows(&self.desktop, &ids, true).is_empty() {
+            return Ok(Asked::Window);
+        }
+        Ok(if ctrl_c::press(&ids)? { Asked::CtrlC } else { Asked::Impossible })
     }
 
     pub fn running(&self) -> Vec<String> {

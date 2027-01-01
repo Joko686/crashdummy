@@ -48,6 +48,9 @@ pub(crate) fn verdict(report: &Report) -> String {
 /// `936 ms, exit code 0, changes 1 file`
 pub(crate) fn baseline(report: &Report) -> String {
     let baseline = &report.baseline;
+    if let Some(sign) = &baseline.ready {
+        return format!("ready after {} ({})", duration(baseline.duration_ms), text::clean(sign));
+    }
     let mut parts = vec![duration(baseline.duration_ms)];
     if let Some(code) = baseline.exit_code {
         parts.push(format!("exit code {code}"));
@@ -116,6 +119,7 @@ pub(crate) mod sample {
                 runs: 3,
                 duration_ms: 936,
                 exit_code: Some(0),
+                ready: None,
                 writes: 1,
                 stdout_stable: true,
                 problem: None,

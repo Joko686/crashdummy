@@ -220,6 +220,9 @@ impl Bundle {
         let mut inside = options.clone();
         inside.dir = Some(PROJECT.into());
         inside.verify = options.verify.as_deref().map(|line| self.scrub.text(line));
+        if let Some(app) = &mut inside.app {
+            app.exercise = app.exercise.as_deref().map(|line| self.scrub.text(line));
+        }
         inside.ignore = options.ignore.iter().map(|glob| self.scrub.text(glob)).collect();
         inside.exclude = options.exclude.iter().map(|glob| self.scrub.text(glob)).collect();
         if let Some(stdin) = &options.stdin {

@@ -4,9 +4,13 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use clap::{Parser, ValueEnum};
+use clap::{ArgGroup, Parser, ValueEnum};
 
+use crate::app::options::AppOptions;
+use crate::app::ready::Ready;
+use crate::error::{Error, Result};
 use crate::options::Options;
+use crate::scenario::Info;
 use crate::ui::terminal::Color;
 
 /// Exit codes, also listed in `--help` and the README.
@@ -37,7 +41,8 @@ Examples:
   crashdummy -- ./build.sh
   crashdummy --exclude target -- cargo metadata --offline
   crashdummy --badge crash-test.svg --html report.html -- ./build.sh
-  crashdummy --verify \"python check.py\" --min-stars 4 -- python convert.py in.csv";
+  crashdummy --verify \"python check.py\" --min-stars 4 -- python convert.py in.csv
+  crashdummy --ready port:8000 -- python -m http.server 8000";
 
 #[derive(Debug, Parser)]
 #[command(
@@ -47,6 +52,7 @@ Examples:
     long_about = format!("A crash test for any command-line program: up to five stars, with reasons.\n\n{WARNING}"),
     after_help = "Your command really runs, many times. See --help before testing anything with outside effects.",
     after_long_help = AFTER,
+    group = ArgGroup::new("apps").args(["app", "ready"]).multiple(true),
 )]
 pub struct Cli {
     /// The command to test, after `--`
@@ -85,14 +91,43 @@ pub struct Cli {
     pub ignore: Vec<String>,
 
     /// File to feed to the command as standard input [default: nothing]
-    #[arg(long, value_name = "FILE")]
+    #[arg(long, value_name = "FILE", conflicts_with = "apps")]
     pub stdin: Option<PathBuf>,
 
     /// Exit code of a normal run
-    #[arg(long, value_name = "CODE", default_value_t = 0, allow_negative_numbers = true)]
+    #[arg(
+        long,
+        value_name = "CODE",
+        default_value_t = 0,
+        conflicts_with = "apps",
+        allow_negative_numbers = true
+    )]
     pub expect_exit: i32,
 
-    /// Longest time for a single run, in seconds
+    /// The command is an app that keeps running, such as a desktop app or a server
+    ///
+    /// Starts it, waits until it is ready, and asks it to stop, with settings of its own.
+    /// The system keeps it from changing anything outside its test directory.
+    #[arg(long)]
+    pub app: bool,
+
+    /// How an app shows that it is ready; implies --app
+    ///
+    /// port:8080 (accepts connections), window or window:<part of the title> (Windows only,
+    /// and the default there), file:<path> (written; ~/ is the home directory of the test),
+    /// or text:<words> (printed).
+    #[arg(long, value_name = "SIGN")]
+    pub ready: Option<Ready>,
+
+    /// Shell command that uses the app as soon as it is ready, e.g. to change a setting
+    #[arg(long = "use", value_name = "COMMAND", requires = "apps")]
+    pub exercise: Option<String>,
+
+    /// How long an app may take to end after it was asked to, in seconds
+    #[arg(long, value_name = "SECONDS", default_value_t = 10, requires = "apps", value_parser = clap::value_parser!(u64).range(1..=3600))]
+    pub stop_timeout: u64,
+
+    /// Longest time for a single run, or for an app to get ready, in seconds
     #[arg(long, value_name = "SECONDS", default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..=86_400))]
     pub timeout: u64,
 
@@ -168,7 +203,7 @@ pub enum ProgressFormat {
     Json,
 }
 
-fn stars(text: &str) -> Result<f32, String> {
+fn stars(text: &str) -> std::result::Result<f32, String> {
     match text.parse::<f32>() {
         Ok(value) if (0.0..=5.0).contains(&value) => Ok(value),
         _ => Err("expected a number from 0 to 5".to_owned()),
@@ -176,7 +211,8 @@ fn stars(text: &str) -> Result<f32, String> {
 }
 
 impl Cli {
-    pub fn options(&self) -> Options {
+    /// `Err` if something is missing that only matters on this system.
+    pub fn options(&self) -> Result<Options> {
         let mut options = Options::new(self.command.clone());
         options.dir = self.dir.clone();
         options.only = self.only.clone();
@@ -194,8 +230,30 @@ impl Cli {
         options.bundle = self.bundle.clone();
         options.allow_outside = self.allow_outside;
         options.limits.bytes = self.max_copy_mb * 1_000_000;
-        options
+        if self.app || self.ready.is_some() {
+            let ready = match &self.ready {
+                Some(ready) => ready.clone(),
+                None if cfg!(windows) => Ready::Window(None),
+                None => {
+                    return Err(Error::msg(
+                        "say how the app shows that it is ready, e.g. --ready port:8080 or --ready text:listening",
+                    ));
+                }
+            };
+            options.app = Some(AppOptions {
+                ready,
+                exercise: self.exercise.clone(),
+                stop_timeout: Duration::from_secs(self.stop_timeout),
+            });
+        }
+        Ok(options)
     }
+}
+
+/// What `--list` shows.
+pub fn all_checks() -> Vec<Info> {
+    let commands = crate::scenarios::all().into_iter().map(|scenario| scenario.info());
+    commands.chain(crate::app::checks::ALL.iter().map(|check| check.info())).collect()
 }
 
 #[cfg(test)]
@@ -220,5 +278,22 @@ mod tests {
         assert!(Cli::try_parse_from(["crashdummy", "--list"]).is_ok());
         assert!(Cli::try_parse_from(["crashdummy", "--min-stars", "6", "--", "x"]).is_err());
         assert!(Cli::try_parse_from(["crashdummy", "--min-stars", "NaN", "--", "x"]).is_err());
+    }
+
+    #[test]
+    fn options_for_apps_need_an_app() {
+        let parse = |options: &[&str]| {
+            Cli::try_parse_from([&["crashdummy"], options, &["--", "x"]].concat())
+                .map(|cli| cli.options().map(|options| options.app))
+        };
+        assert!(parse(&["--use", "x"]).is_err());
+        assert!(parse(&["--stop-timeout", "3"]).is_err());
+        assert!(parse(&["--app", "--stdin", "x"]).is_err());
+        assert!(parse(&["--ready", "port:1", "--expect-exit", "1"]).is_err());
+        assert_eq!(parse(&[]).unwrap().unwrap().map(|app| app.ready), None);
+        let app = parse(&["--ready", "port:1", "--use", "x"]).unwrap().unwrap().unwrap();
+        assert_eq!((app.ready, app.exercise.as_deref()), (Ready::Port(1), Some("x")));
+        // Elsewhere nothing could be assumed.
+        assert_eq!(parse(&["--app"]).unwrap().is_ok(), cfg!(windows));
     }
 }

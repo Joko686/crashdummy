@@ -129,15 +129,15 @@ fn resume(handle: BorrowedHandle, process: u32) -> io::Result<()> {
     Err(io::Error::other("the new process has no thread"))
 }
 
-/// The file name of a running process, or `None` if it has ended.
-fn name(id: u32) -> Option<String> {
+/// The program of a running process. Empty if the system does not tell, `None` if it has ended.
+pub(crate) fn process_path(id: u32) -> Option<String> {
     // SAFETY: the handle is checked and then owned; the buffer is as long as it says.
     unsafe {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, 0, id);
         if handle.is_null() {
             // Ended in the meantime, or protected, which still means that it is there.
             let gone = io::Error::last_os_error().raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32);
-            return (!gone).then(|| format!("process {id}"));
+            return (!gone).then(String::new);
         }
         let process = OwnedHandle::from_raw_handle(handle);
         if WaitForSingleObject(process.as_raw_handle(), 0) == WAIT_OBJECT_0 {
@@ -146,11 +146,17 @@ fn name(id: u32) -> Option<String> {
         let mut buffer = [0u16; 1024];
         let mut length = buffer.len() as u32;
         if QueryFullProcessImageNameW(process.as_raw_handle(), 0, buffer.as_mut_ptr(), &mut length) == 0 {
-            return Some(format!("process {id}"));
+            length = 0;
         }
-        let path = String::from_utf16_lossy(&buffer[..length as usize]);
-        Some(path.rsplit('\\').next().unwrap_or(&path).to_owned())
+        Some(String::from_utf16_lossy(&buffer[..length as usize]))
     }
+}
+
+/// The file name of a running process, or `None` if it has ended.
+fn name(id: u32) -> Option<String> {
+    let path = process_path(id)?;
+    let name = path.rsplit('\\').next().filter(|name| !name.is_empty());
+    Some(name.map_or_else(|| format!("process {id}"), str::to_owned))
 }
 
 pub fn exit(status: ExitStatus) -> Exit {

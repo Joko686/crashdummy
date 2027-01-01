@@ -23,7 +23,10 @@ CI runs the same on Linux, macOS and Windows.
 | `bundle`, `scrub` | `--bundle`: writes the evidence of each finding, without names or personal paths |
 | `ui` | terminal, HTML, SVG and badge; `layout` is shared by terminal and SVG |
 | `app::guard` | keeps an app from writing outside its test directory, and proves it first |
-| `app::process` | starts an app under the guard and ends it with everything it started |
+| `app::process` | starts an app under the guard, asks it to stop, and ends everything it started |
+| `app::place` | the home directory of an app, and copies of its files between runs |
+| `app::session` | one run of an app: started, ready, in use, asked to stop |
+| `app::checks` | the checks for `--app`, one file each |
 | `pty` | runs a command with its output on a terminal |
 
 ## Adding a check

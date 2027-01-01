@@ -5,7 +5,7 @@ use super::{baseline, counts, duration};
 use crate::model::{CheckReport, Group, Report, Severity, Verdict};
 use crate::quote;
 use crate::rating::group_score;
-use crate::scenario::Scenario;
+use crate::scenario::Info;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
@@ -70,11 +70,11 @@ pub fn report(report: &Report, shape: Shape) -> Vec<Line> {
 }
 
 /// The table for `--list`.
-pub fn list(scenarios: &[&dyn Scenario], shape: Shape) -> Vec<Line> {
+pub fn list(checks: &[Info], shape: Shape) -> Vec<Line> {
     let mut page = Page { lines: Vec::new(), shape };
     let mut group = None;
-    let column = scenarios.iter().map(|s| s.info().id.len()).max().unwrap_or(0);
-    for info in scenarios.iter().map(|s| s.info()) {
+    let column = checks.iter().map(|info| info.id.len()).max().unwrap_or(0);
+    for info in checks {
         if group != Some(info.group) {
             if group.is_some() {
                 page.blank();
@@ -297,7 +297,7 @@ mod tests {
                     assert!(width(&line) <= width_limit, "{width_limit}: {line}");
                 }
             }
-            for line in plain(&list(&crate::scenarios::all(), shape)) {
+            for line in plain(&list(&crate::cli::all_checks(), shape)) {
                 assert!(width(&line) <= width_limit, "{width_limit}: {line}");
             }
         }

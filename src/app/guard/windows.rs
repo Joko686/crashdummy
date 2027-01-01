@@ -20,6 +20,7 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
+use std::rc::Rc;
 
 use windows_sys::Win32::Foundation::{GENERIC_ALL, HANDLE, LocalFree};
 use windows_sys::Win32::Security::Authorization::{
@@ -50,7 +51,7 @@ use crate::winproc::wide;
 #[derive(Debug)]
 pub struct Inner {
     token: OwnedHandle,
-    desktop: Desktop,
+    desktop: Rc<Desktop>,
     /// Files that the app would be able to delete.
     exposed: Vec<PathBuf>,
 }
@@ -86,7 +87,7 @@ impl Inner {
         if let Some(local) = std::env::var_os("LOCALAPPDATA") {
             files(&Path::new(&local).with_file_name("LocalLow"), &mut exposed);
         }
-        let inner = Inner { token, desktop, exposed };
+        let inner = Inner { token, desktop: Rc::new(desktop), exposed };
         if as_app(&inner, can_change_registry).map_err(failed("cannot try the restrictions out"))? {
             return Err("an app could still change your settings in the registry".to_owned());
         }
@@ -112,8 +113,8 @@ impl Inner {
         self.token.as_raw_handle()
     }
 
-    pub fn desktop(&self) -> &Desktop {
-        &self.desktop
+    pub fn desktop(&self) -> Rc<Desktop> {
+        Rc::clone(&self.desktop)
     }
 }
 
@@ -361,6 +362,10 @@ impl Desktop {
             return Err(io::Error::last_os_error());
         }
         Ok(desktop)
+    }
+
+    pub fn handle(&self) -> HDESK {
+        self.handle
     }
 
     /// As in `STARTUPINFO`.
