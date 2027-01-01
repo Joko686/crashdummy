@@ -27,5 +27,7 @@ mod shorten;
 mod stale;
 pub mod tree;
 pub mod ui;
+#[cfg(windows)]
+mod winproc;
 
 pub use error::{Error, Result};
