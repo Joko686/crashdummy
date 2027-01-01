@@ -3,6 +3,7 @@ use std::time::Duration;
 use crate::context::{Context, describe_exit, human};
 use crate::crash;
 use crate::error::Result;
+use crate::evidence::{self, Run, Seen};
 use crate::model::{Finding, Group, Severity};
 use crate::runner::{Exit, Finished};
 use crate::sandbox::Sandbox;
@@ -36,7 +37,11 @@ struct Trouble {
 impl Trouble {
     fn new(key: &str, what: &str, details: Vec<String>, mild: bool) -> Self {
         let summary = format!("two instances at once: {what}");
-        Trouble { problem: Problem { key: key.to_owned(), summary, details, moments: Vec::new() }, mild }
+        let seen = Seen::default();
+        Trouble {
+            problem: Problem { key: key.to_owned(), summary, details, moments: Vec::new(), seen },
+            mild,
+        }
     }
 }
 
@@ -67,7 +72,10 @@ impl Scenario for DoubleStart {
             let normal = Exit::Code(ctx.baseline.exit_code);
             refused += usize::from((round.first.exit == normal) != (round.second.exit == normal));
             let hung = [&round.first, &round.second].iter().any(|run| run.exit == Exit::TimedOut);
-            if let Some(Trouble { problem, mild }) = examine(ctx, &accepted, &sandbox, &round)? {
+            if let Some(Trouble { mut problem, mild }) = examine(ctx, &accepted, &sandbox, &round)? {
+                if evidence::wanted(ctx) {
+                    problem.seen = seen(ctx, &accepted, &sandbox, &round)?;
+                }
                 if mild { doubts.attempt(vec![problem]) } else { failures.attempt(vec![problem]) }
             }
             ctx.discard(&sandbox);
@@ -129,6 +137,19 @@ fn play(ctx: &Context, sandbox: &Sandbox, offset: Duration) -> Result<Round> {
         false
     })?;
     Ok(Round { first, second: second.wait()?, overlapped })
+}
+
+/// For `--bundle`: both outputs and the files that are not as they should be.
+fn seen(ctx: &Context, accepted: &Accepted, sandbox: &Sandbox, round: &Round) -> Result<Seen> {
+    let normal = Exit::Code(ctx.baseline.exit_code);
+    let winner = if round.first.exit == normal { &round.first } else { &round.second };
+    let diff = accepted.judge(ctx, sandbox, winner)?.diff;
+    let run = |name: &str, run: &Finished| Run::new(format!("{name}, which {}", describe_exit(run.exit)), run);
+    Ok(Seen {
+        moment: None,
+        runs: vec![run("the first instance", &round.first), run("the second instance", &round.second)],
+        files: evidence::files(ctx, &sandbox.work, &diff),
+    })
 }
 
 fn examine(ctx: &Context, accepted: &Accepted, sandbox: &Sandbox, round: &Round) -> Result<Option<Trouble>> {

@@ -9,6 +9,7 @@ use std::time::Duration;
 use crate::baseline::Baseline;
 use crate::crash;
 use crate::error::{Error, Result};
+use crate::evidence::Evidence;
 use crate::model::Finding;
 use crate::options::Options;
 use crate::outside::GIT_LOCATION;
@@ -144,6 +145,11 @@ impl<'a> Context<'a> {
         self.lab.options
     }
 
+    /// The directory that holds the sandboxes.
+    pub fn scratch(&self) -> &Path {
+        self.lab.space.root()
+    }
+
     /// A fresh copy of the working directory, as before the first run.
     pub fn sandbox(&self) -> Result<Sandbox> {
         self.lab.space.sandbox()
@@ -262,7 +268,12 @@ impl<'a> Context<'a> {
         summary: impl Into<String>,
         details: Vec<String>,
     ) -> Finding {
-        Finding { summary: summary.into(), details, reproduce: self.reproduce(id, extra) }
+        let evidence = self.options().bundle.is_some().then(|| Evidence {
+            check: id.to_owned(),
+            args: extra.iter().map(|&word| word.to_owned()).collect(),
+            ..Evidence::default()
+        });
+        Finding { summary: summary.into(), details, reproduce: self.reproduce(id, extra), evidence }
     }
 }
 

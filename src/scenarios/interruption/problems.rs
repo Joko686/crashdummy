@@ -1,6 +1,7 @@
 //! Collects distinct problems over many attempts of the same check.
 
 use crate::context::Context;
+use crate::evidence::Seen;
 use crate::model::Finding;
 
 /// More different problems than this only make the report longer.
@@ -22,6 +23,8 @@ pub struct Problem {
     pub details: Vec<String>,
     /// When the command was killed, in milliseconds. Empty if it was not.
     pub moments: Vec<u64>,
+    /// For `--bundle`: what the first such attempt showed.
+    pub seen: Seen,
 }
 
 impl Problems {
@@ -60,7 +63,11 @@ impl Problems {
             problem.details.push(format!("seen in {seen} of {of}"));
             let moments = repeatable(problem.moments);
             let extra: &[&str] = if moments.is_empty() { &[] } else { &["--kill-at", &moments] };
-            ctx.finding(id, extra, problem.summary, problem.details)
+            let mut finding = ctx.finding(id, extra, problem.summary, problem.details);
+            if let Some(evidence) = &mut finding.evidence {
+                evidence.seen = problem.seen;
+            }
+            finding
         };
         self.found.into_iter().map(finding).collect()
     }
@@ -85,7 +92,7 @@ mod tests {
     use super::*;
 
     fn shown(key: &str, at: u64) -> Problem {
-        Problem { key: key.into(), summary: key.into(), details: Vec::new(), moments: vec![at] }
+        Problem { key: key.into(), summary: key.into(), details: Vec::new(), moments: vec![at], seen: Seen::default() }
     }
 
     #[test]

@@ -10,6 +10,7 @@ pub mod context;
 pub mod crash;
 pub mod engine;
 pub mod error;
+pub mod evidence;
 pub mod glob;
 pub mod interrupt;
 pub mod model;
