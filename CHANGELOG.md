@@ -16,6 +16,7 @@ All notable changes to this project are documented here. The format follows
   stopping, it starts again and keeps its settings), `app-stop` (ends when asked to, and
   leaves no process behind), `app-twice` (a second instance does no harm), `app-spaces` and
   `app-unicode` (unusual user names).
+- `--data` gives the app a copy of real settings. The original is checked to be unchanged.
 - `--kill-at` takes moments such as `stop+5` for apps.
 - `--bundle <DIR>` writes a folder for every warning and failure: output, affected files,
   the moment of the kill and a reproduce command that works without the original

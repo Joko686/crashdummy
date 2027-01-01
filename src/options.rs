@@ -159,6 +159,9 @@ impl Options {
             if let Some(line) = &app.exercise {
                 push("--use", line.clone());
             }
+            for path in &app.data {
+                push("--data", path.display().to_string());
+            }
             if app.stop_timeout != crate::app::options::STOP_TIMEOUT {
                 push("--stop-timeout", app.stop_timeout.as_secs().to_string());
             }

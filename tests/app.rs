@@ -190,6 +190,77 @@ fn trouble_with_a_second_instance_is_found() {
     }
 }
 
+/// A home directory with settings, as a user would have them.
+fn user() -> (Project, std::path::PathBuf) {
+    let dir = if cfg!(windows) { "AppData/Roaming/.app_server" } else { ".app_server" };
+    let settings = format!("{dir}/settings.json");
+    let text = "{\n  \"theme\": \"pink\",\n  \"name\": \"the owner\",\n  \"starts\": 7\n}\n";
+    let home =
+        Project::new(&[(&settings, text), ("AppData/Local/x", "x"), ("AppData/LocalLow/game/save", "x")]);
+    let settings = home.dir.join(settings);
+    (home, settings)
+}
+
+/// crashdummy, started by that user.
+fn as_user(home: &Project) -> std::process::Command {
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_crashdummy"));
+    command.env("HOME", &home.dir).env("USERPROFILE", &home.dir);
+    command
+        .env("APPDATA", home.dir.join("AppData/Roaming"))
+        .env("LOCALAPPDATA", home.dir.join("AppData/Local"));
+    command.env_remove("XDG_CONFIG_HOME").env_remove("XDG_DATA_HOME").env_remove("XDG_STATE_HOME");
+    command
+}
+
+#[test]
+fn real_settings_are_used_as_a_copy_and_stay_byte_identical() {
+    let (home, settings) = user();
+    let before = std::fs::read(&settings).unwrap();
+    let port = free_port();
+    let verify = if cfg!(windows) {
+        r#"findstr /C:"the owner" "%APPDATA%\.app_server\settings.json""#
+    } else {
+        r#"grep "the owner" "$HOME/.app_server/settings.json""#
+    };
+    let project = Project::new(&[]);
+    let output = as_user(&home)
+        .args(["--json", "--ready", &format!("port:{port}"), "--verify", verify])
+        .args(["--only", "app-restart,app-data", "--kills", "2", "--data"])
+        .arg(settings.parent().unwrap())
+        .arg("--")
+        .arg(fixture("app_server"))
+        .args(["stubborn", &port])
+        .env("REAL_SETTINGS", &settings)
+        .current_dir(&project.dir)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(0), "{said}{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(std::fs::read(&settings).unwrap(), before);
+    assert_eq!(std::fs::read_dir(settings.parent().unwrap()).unwrap().count(), 1);
+    let expected: &[&str] = if cfg!(windows) { &["AppData"] } else { &[".app_server", "AppData"] };
+    assert_eq!(home.files(), expected);
+}
+
+#[test]
+fn data_outside_the_home_directory_is_refused() {
+    let (home, _) = user();
+    let project = Project::new(&[("elsewhere", "x")]);
+    for path in [project.dir.join("elsewhere"), home.dir.clone()] {
+        let output = as_user(&home)
+            .args(["--ready", "port:1", "--data"])
+            .arg(path)
+            .arg("--")
+            .arg(fixture("app_server"))
+            .current_dir(&project.dir)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(said.contains("is not in your home directory"), "{said}");
+    }
+}
+
 #[test]
 fn a_port_that_is_in_use_is_refused() {
     let taken = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -233,6 +304,32 @@ mod windows {
         assert_eq!(code, 0, "{report:#}");
         assert_eq!(report["baseline"]["ready"], "window \"Fixture app\"");
         assert!(check(&report).1.contains("closing its window"), "{report:#}");
+    }
+
+    /// Windows lets the app delete such files, though not change them.
+    #[test]
+    fn a_deleted_file_in_locallow_ends_the_test() {
+        let (home, _) = user();
+        let file = home.dir.join("AppData/LocalLow/game/save");
+        // As it is for the real one. The directory matters as well.
+        for path in ["AppData/LocalLow", "AppData/LocalLow/game", "AppData/LocalLow/game/save"] {
+            let path = home.dir.join(path);
+            let level = if path.is_dir() { "(OI)(CI)L" } else { "L" };
+            let mut icacls = std::process::Command::new("icacls");
+            assert!(icacls.arg(path).args(["/setintegritylevel", level]).output().unwrap().status.success());
+        }
+        let port = free_port();
+        let output = as_user(&home)
+            .args(["--ready", &format!("port:{port}"), "--"])
+            .arg(fixture("app_server"))
+            .args(["stubborn", &port])
+            .env("REAL_LOW", &file)
+            .current_dir(&home.dir)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{said}");
+        assert!(said.contains("may not be safe") && said.contains("save was deleted"), "{said}");
     }
 
     #[test]

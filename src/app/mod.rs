@@ -7,6 +7,7 @@
 
 pub mod bench;
 pub mod checks;
+mod data;
 pub mod facts;
 pub mod guard;
 pub mod options;
@@ -105,6 +106,7 @@ pub fn run(
 
     let paths = Paths::new(space.root());
     let mut notes = space.notes.clone();
+    notes.extend(bench.notes.iter().cloned());
     let mut baseline = BaselineReport::default();
     let normal = measure(&bench, &mut baseline, &mut notes)?;
     let shorten = |notes: &mut Vec<String>| notes.iter_mut().for_each(|note| *note = paths.shorten(note));
@@ -133,6 +135,7 @@ pub fn run(
             )));
         }
     }
+    bench.check_originals()?;
     if options.keep {
         notes.push(format!("kept all files in {}", space.root().display()));
     }
@@ -151,6 +154,10 @@ fn measure(bench: &Bench, report: &mut BaselineReport, notes: &mut Vec<String>) 
         place.reset(used.as_ref().unwrap_or(&bench.unused))?;
         let cycle = bench.cycle(place, bench.options.timeout, With::EVERYTHING)?;
         report.runs = number;
+        if number == 1 {
+            // Better now than after everything else.
+            bench.check_originals()?;
+        }
         if let Some(problem) = cycle.problem(bench.app) {
             let which = if number == 1 { String::new() } else { format!(" (start {number} of {RUNS})") };
             report.problem = Some(format!("the app {problem}{which}"));
@@ -171,8 +178,8 @@ fn measure(bench: &Bench, report: &mut BaselineReport, notes: &mut Vec<String>) 
     }
     // What an app that nobody has used contains, to know what the user has added to it.
     let mut new = None;
-    if bench.app.exercise.is_some() {
-        place.reset(&bench.unused)?;
+    if bench.app.exercise.is_some() || !bench.app.data.is_empty() {
+        place.reset(&bench.blank)?;
         if bench.cycle(place, bench.options.timeout, With::NOTHING)?.problem(bench.app).is_none() {
             new = Some(read());
         }

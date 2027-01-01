@@ -274,6 +274,25 @@ impl Copier<'_> {
     }
 }
 
+/// Copies a directory outside the tested one under the same rules, to the empty directory
+/// `to`. Returns what is worth telling the user.
+pub(crate) fn copy_directory(source: &Path, to: &Path, options: &Options) -> Result<Vec<String>> {
+    let mut copier = Copier {
+        source: source.to_owned(),
+        seed: to.to_owned(),
+        skip: to.to_owned(),
+        exclude: &options.exclude,
+        limits: options.limits,
+        allow_outside: options.allow_outside,
+        bytes: 0,
+        entries: 0,
+        ancestors: vec![source.to_owned()],
+        notes: Vec::new(),
+    };
+    copier.directory(source, to, "")?;
+    Ok(copier.notes)
+}
+
 /// In linked worktrees, `.git` is a file with the path of the real repository. A copy of
 /// it would let the command change the index and leave locks there.
 fn leads_to_repository(file: &Path) -> bool {
