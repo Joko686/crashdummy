@@ -10,8 +10,8 @@ All notable changes to this project are documented here. The format follows
 
 - `--app` and `--ready` test programs that keep running, such as desktop apps and servers:
   crashdummy waits until they are ready and asks them to stop. They get a home directory of
-  their own, and the system keeps them from writing anywhere else. `--use` does something
-  with the running app. See `docs/apps.md`.
+  their own, and the system keeps them from writing anywhere else. Dialogs that block the
+  window, such as a welcome, are closed first. `--use` does something with the running app. See `docs/apps.md`.
 - Checks for apps: `app-restart` and `app-data` (killed while starting, in use and while
   stopping, it starts again and keeps its settings), `app-stop` (ends when asked to, and
   leaves no process behind), `app-twice` (a second instance does no harm), `app-spaces` and

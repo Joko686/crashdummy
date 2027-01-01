@@ -1,7 +1,8 @@
 //! A desktop app with one window. Closing it writes `settings.ini` in the user's directory.
 //!
 //! Faults: `asks` opens a question instead of closing, `hides` goes on without a window,
-//! `complains` only shows a message box.
+//! `complains` only shows a message box. `welcomes` is no fault: a dialog blocks the window
+//! until somebody closes it.
 
 #[cfg(not(windows))]
 fn main() {
@@ -69,6 +70,7 @@ mod windows {
         fn GetMessageW(message: *mut Message, window: Handle, first: u32, last: u32) -> i32;
         fn DispatchMessageW(message: *const Message) -> isize;
         fn PostQuitMessage(code: i32);
+        fn IsWindowEnabled(window: Handle) -> i32;
         fn MessageBoxW(owner: Handle, text: *const u16, title: *const u16, kind: u32) -> i32;
     }
 
@@ -89,7 +91,10 @@ mod windows {
     unsafe extern "system" fn procedure(window: Handle, number: u32, first: usize, second: isize) -> isize {
         unsafe {
             match (number, fault().as_str()) {
-                (WM_CLOSE, "asks") => open("Save changes?"),
+                (WM_CLOSE, "asks") => {
+                    open("Save changes?");
+                }
+                (WM_CLOSE, "welcomes") if IsWindowEnabled(window) == 0 => {}
                 (WM_CLOSE, "hides") => {
                     ShowWindow(window, SW_HIDE);
                 }
@@ -106,7 +111,7 @@ mod windows {
         0
     }
 
-    fn open(title: &str) {
+    fn open(title: &str) -> Handle {
         let (class, title) = (wide("fixture"), wide(title));
         let style = WS_OVERLAPPEDWINDOW | WS_VISIBLE;
         unsafe {
@@ -124,7 +129,7 @@ mod windows {
                 null_mut(),
                 null(),
             )
-        };
+        }
     }
 
     pub fn main() {
@@ -147,7 +152,11 @@ mod windows {
             name: name.as_ptr(),
         };
         unsafe { RegisterClassW(&class) };
-        open("Fixture app");
+        let window = open("Fixture app");
+        if fault() == "welcomes" {
+            let (text, title) = (wide("Did you know?"), wide("Welcome"));
+            unsafe { MessageBoxW(window, text.as_ptr(), title.as_ptr(), 0) };
+        }
         let mut message = Message {
             window: null_mut(),
             number: 0,

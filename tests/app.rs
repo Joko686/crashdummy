@@ -333,6 +333,13 @@ mod windows {
     }
 
     #[test]
+    fn a_dialog_that_blocks_the_window_is_closed_before() {
+        let (report, code) = window(&["welcomes"], &[]);
+        assert_eq!(code, 0, "{report:#}");
+        assert!(check(&report).1.contains("closing its window"), "{report:#}");
+    }
+
+    #[test]
     fn a_question_instead_of_the_end_is_named() {
         let (report, code) = window(&["asks"], &["--stop-timeout", "1"]);
         assert_eq!(code, 1, "{report:#}");
