@@ -8,12 +8,16 @@ use crate::app::guard::Guard;
 use crate::error::{Error, Result};
 use crate::runner::{Capture, Env, Exit};
 
+#[cfg(windows)]
+pub mod ctrl_c;
 #[cfg(unix)]
 #[path = "unix.rs"]
 mod platform;
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod platform;
+#[cfg(windows)]
+mod window;
 
 /// How to start the app.
 #[derive(Debug, Clone)]
@@ -36,11 +40,48 @@ pub struct App {
     gone: bool,
 }
 
+/// A main window of an app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Window {
+    pub title: String,
+    /// A message box, for example, or another standard dialog.
+    pub dialog: bool,
+}
+
+/// In which way an app was asked to end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asked {
+    Window,
+    CtrlC,
+    Terminate,
+    /// It has neither a window nor a console.
+    Impossible,
+}
+
+impl Asked {
+    /// To go after "after": `closing its window`.
+    pub fn how(self) -> &'static str {
+        match self {
+            Asked::Window => "closing its window",
+            Asked::CtrlC => "Ctrl-C",
+            Asked::Terminate => "SIGTERM",
+            Asked::Impossible => "nothing",
+        }
+    }
+}
+
 /// How long ended processes may take to disappear.
 const LONGEST_END: Duration = Duration::from_secs(5);
 
 impl App {
     pub fn start(launch: &Launch, guard: &Guard) -> Result<App> {
+        #[cfg(windows)]
+        if window::is_open_already(&launch.path) {
+            return Err(Error::msg(format!(
+                "{} is already running; close it first, so that the test cannot disturb it",
+                launch.path.display()
+            )));
+        }
         let (process, stdout, stderr) = platform::start(launch, guard)
             .map_err(|e| Error::msg(format!("cannot start {}: {e}", launch.path.display())))?;
         let started = Instant::now();
@@ -78,6 +119,16 @@ impl App {
     /// What it has printed so far.
     pub fn output(&self) -> (Vec<u8>, Vec<u8>) {
         (self.stdout.peek(), self.stderr.peek())
+    }
+
+    /// The main windows that are open. Always empty where they are not recognised.
+    pub fn windows(&self) -> Vec<Window> {
+        self.process.windows()
+    }
+
+    /// Asks the app to end, as a user would.
+    pub fn ask_to_stop(&self) -> Result<Asked> {
+        self.process.ask_to_stop().map_err(|e| Error::msg(format!("cannot ask the app to stop: {e}")))
     }
 
     /// Ends every process of the app at once, and makes sure of it.

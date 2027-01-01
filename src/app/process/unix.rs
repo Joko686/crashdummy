@@ -5,7 +5,7 @@
 use std::io;
 use std::process::{Child, ChildStderr, ChildStdout, Command, Stdio};
 
-use super::Launch;
+use super::{Asked, Launch, Window};
 use crate::app::guard::Guard;
 use crate::runner::Exit;
 use crate::runner::platform::{self, Tree};
@@ -69,6 +69,21 @@ impl Process {
         return self.scan().into_iter().map(|(_, name)| name).collect();
         #[cfg(not(target_os = "linux"))]
         return group_members(self.tree.id());
+    }
+
+    pub fn windows(&self) -> Vec<Window> {
+        Vec::new()
+    }
+
+    pub fn ask_to_stop(&self) -> io::Result<Asked> {
+        // SAFETY: a plain system call. The id of the group stays taken until `self` is dropped.
+        if unsafe { libc::kill(-self.tree.id(), libc::SIGTERM) } == 0 {
+            return Ok(Asked::Terminate);
+        }
+        let error = io::Error::last_os_error();
+        // Everybody in the group has already ended.
+        let gone = matches!(error.raw_os_error(), Some(libc::ESRCH | libc::EPERM));
+        if gone { Ok(Asked::Terminate) } else { Err(error) }
     }
 
     pub fn kill(&mut self) {
