@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- An error that nobody caught in a Node.js program counts as a crash in every case, also if
+  it comes from `fs` or another module of Node.js, or from a rejected promise. Until now
+  `read-only` and `stdin-closed` took most of them for a message of the program. The rating
+  of such programs can drop.
+
 ## [0.2.0] - 2027-01-01
 
 ### Added
