@@ -19,6 +19,10 @@ pub fn signature(run: &Finished) -> Option<String> {
     let stderr = String::from_utf8_lossy(&run.stderr);
     let lines: Vec<&str> = stderr.lines().map(str::trim_end).collect();
     lines.iter().enumerate().find_map(|(index, line)| {
+        let below = &lines[index + 1..];
+        if let Some(message) = node(line, below) {
+            return Some(format!("unhandled error: {}", printable(message, 120)));
+        }
         let start = line.trim_start();
         let trace = (start.starts_with("thread '") && start.contains("panicked at"))
             || line.starts_with("panic: ")
@@ -27,11 +31,25 @@ pub fn signature(run: &Finished) -> Option<String> {
             || line.starts_with("Exception in thread \"")
             || line.starts_with("Unhandled exception")
             || line.starts_with("terminate called after throwing")
-            || (start.starts_with("throw ") && stderr.contains("\n    at "))
-            || line.starts_with("node:events:");
-        let message = || message(start, &lines[index + 1..]).unwrap_or(start);
+            || (start.starts_with("throw ") && stderr.contains("\n    at "));
+        let message = || message(start, below).unwrap_or(start);
         trace.then(|| format!("unhandled error: {}", printable(message(), 120)))
     })
+}
+
+/// What went wrong, if Node.js reports here that nobody caught an error. It names the place,
+/// shows the line of source and a caret below it, and then the error. If the program catches
+/// the error and prints it, there is no such place.
+fn node<'a>(place: &str, below: &[&'a str]) -> Option<&'a str> {
+    let (file, line) = place.rsplit_once(':')?;
+    if !file.starts_with("node:") || line.parse::<u32>().is_err() {
+        return None;
+    }
+    let [_source, caret, rest @ ..] = below else { return None };
+    if caret.is_empty() || !caret.trim_start().chars().all(|c| c == '^') {
+        return None;
+    }
+    rest.iter().find(|line| !line.is_empty()).copied()
 }
 
 /// The line that says what went wrong. These runtimes print it below the first line.
@@ -154,6 +172,54 @@ mod tests {
     fn handled_errors_are_not_crashes() {
         assert_eq!(signature(&run(Exit::Code(1), "error: cannot write: permission denied")), None);
         assert_eq!(signature(&run(Exit::Code(0), "")), None);
+    }
+
+    /// Written by Node.js 24.19.0, shortened.
+    #[test]
+    fn an_error_from_inside_node_is_a_crash() {
+        for (text, message) in [
+            (
+                "node:fs:2483\n    return binding.writeFileUtf8(\n                   ^\n\n\
+                 Error: EPERM: operation not permitted, open 'out.txt'\n    \
+                 at Object.writeFileSync (node:fs:2483:20)\n    at Object.<anonymous> (/x/a.js:1:28) {\n  \
+                 errno: -4048,\n  code: 'EPERM'\n}\n\nNode.js v24.19.0\n",
+                "Error: EPERM: operation not permitted, open 'out.txt'",
+            ),
+            (
+                "node:internal/url:840\r\n      href = bindingUrl.parse(input, base, true);\r\n    \
+                 ^\r\n\r\nTypeError: Invalid URL\r\n    at new URL (node:internal/url:840:25)\r\n",
+                "TypeError: Invalid URL",
+            ),
+            (
+                "node:events:487\n      throw er; // Unhandled 'error' event\n      ^\n\n\
+                 Error: EISDIR: illegal operation on a directory, open 'out'\nEmitted 'error' event on WriteStream instance at:\n    \
+                 at emitErrorNT (node:internal/streams/destroy:170:8)\n",
+                "Error: EISDIR: illegal operation on a directory, open 'out'",
+            ),
+            // A rejected promise, with something that is not an error.
+            (
+                "node:internal/process/promises:392\n      new UnhandledPromiseRejection(reason);\n      ^\n\n\
+                 UnhandledPromiseRejection: The promise rejected with the reason \"no\".\n    \
+                 at throwUnhandledRejectionsMode (node:internal/process/promises:392:7) {\n",
+                "UnhandledPromiseRejection: The promise rejected with the reason \"no\".",
+            ),
+        ] {
+            assert_eq!(signature(&run(Exit::Code(1), text)), Some(format!("unhandled error: {message}")));
+        }
+    }
+
+    /// Also by Node.js 24.19.0, from programs that catch the error and print it.
+    #[test]
+    fn an_error_that_a_node_program_prints_is_handled() {
+        for text in [
+            "error: cannot write: EPERM: operation not permitted, open 'out.txt'\n",
+            "Error: EPERM: operation not permitted, open 'out.txt'\n    \
+             at Object.writeFileSync (node:fs:2483:20)\n    at Object.<anonymous> (/x/a.js:1:19) {\n  \
+             errno: -4048,\n  code: 'EPERM'\n}\n",
+            "cannot write, see\nnode:fs:2483\n",
+        ] {
+            assert_eq!(signature(&run(Exit::Code(1), text)), None, "{text}");
+        }
     }
 
     #[test]
