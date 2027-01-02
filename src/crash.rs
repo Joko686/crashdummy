@@ -38,15 +38,18 @@ pub fn signature(run: &Finished) -> Option<String> {
 }
 
 /// What went wrong, if Node.js reports here that nobody caught an error. It names the place,
-/// shows the line of source and a caret below it, and then the error. If the program catches
-/// the error and prints it, there is no such place.
+/// shows the line of source and a caret below it, then the error, and at the end its version.
 fn node<'a>(place: &str, below: &[&'a str]) -> Option<&'a str> {
     let (file, line) = place.rsplit_once(':')?;
-    if !file.starts_with("node:") || line.parse::<u32>().is_err() {
+    let [_source, caret, rest @ ..] = below else { return None };
+    if line.parse::<u32>().is_err() || caret.is_empty() || !caret.trim_start().chars().all(|c| c == '^') {
         return None;
     }
-    let [_source, caret, rest @ ..] = below else { return None };
-    if caret.is_empty() || !caret.trim_start().chars().all(|c| c == '^') {
+    // A program that catches a syntax error in a file of its own and prints the stack shows
+    // the same, except for the version. Places inside Node.js are only named in reports.
+    let version =
+        |line: &&str| line.strip_prefix("Node.js v").is_some_and(|v| v.starts_with(char::is_numeric));
+    if !file.starts_with("node:") && !rest.iter().any(version) {
         return None;
     }
     rest.iter().find(|line| !line.is_empty()).copied()
@@ -176,7 +179,7 @@ mod tests {
 
     /// Written by Node.js 24.19.0, shortened.
     #[test]
-    fn an_error_from_inside_node_is_a_crash() {
+    fn an_error_that_nobody_caught_in_node_is_a_crash() {
         for (text, message) in [
             (
                 "node:fs:2483\n    return binding.writeFileUtf8(\n                   ^\n\n\
@@ -203,6 +206,24 @@ mod tests {
                  at throwUnhandledRejectionsMode (node:internal/process/promises:392:7) {\n",
                 "UnhandledPromiseRejection: The promise rejected with the reason \"no\".",
             ),
+            // The places below are in the program itself.
+            (
+                "/x/a.js:1\nPromise.reject(new Error('boom'));\n               ^\n\nError: boom\n    \
+                 at Object.<anonymous> (/x/a.js:1:16)\n\nNode.js v24.19.0\n",
+                "Error: boom",
+            ),
+            (
+                "C:\\x\\a.js:1\nconst o=null; o.x;\n                ^\n\n\
+                 TypeError: Cannot read properties of null (reading 'x')\n    \
+                 at Object.<anonymous> (C:\\x\\a.js:1:17)\n\nNode.js v24.19.0\n",
+                "TypeError: Cannot read properties of null (reading 'x')",
+            ),
+            (
+                "\n/x/a.js:1\nthrow 'text';\n^\ntext\n\
+                 (Use `node --trace-uncaught ...` to show where the exception was thrown)\n\n\
+                 Node.js v24.19.0\n",
+                "text",
+            ),
         ] {
             assert_eq!(signature(&run(Exit::Code(1), text)), Some(format!("unhandled error: {message}")));
         }
@@ -217,6 +238,9 @@ mod tests {
              at Object.writeFileSync (node:fs:2483:20)\n    at Object.<anonymous> (/x/a.js:1:19) {\n  \
              errno: -4048,\n  code: 'EPERM'\n}\n",
             "cannot write, see\nnode:fs:2483\n",
+            // The stack of a syntax error starts like a report, but the version is missing.
+            "/x/settings.js:1\nlet x = ;\n        ^\n\nSyntaxError: Unexpected token ';'\n    \
+             at wrapSafe (node:internal/modules/cjs/loader:1804:18)\n",
         ] {
             assert_eq!(signature(&run(Exit::Code(1), text)), None, "{text}");
         }
